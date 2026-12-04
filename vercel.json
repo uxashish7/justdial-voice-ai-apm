@@ -1,0 +1,5 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "rm -rf dist && cp -RL justdial-voice-hub dist",
+  "outputDirectory": "dist"
+}
