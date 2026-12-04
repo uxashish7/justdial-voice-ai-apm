@@ -453,13 +453,6 @@ function stop() {
 }
 
 // ---- load options ----
-function authHeaders() {
-  const h = {};
-  if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
-  if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
-  if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
-  return h;
-}
 function updateKeyBanner(keysEnv) {
   if (keysEnv !== undefined) state.keysEnv = keysEnv;
   const ke = state.keysEnv || {};
