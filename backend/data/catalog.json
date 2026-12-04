@@ -1,0 +1,1348 @@
+{
+  "company": {
+    "name": "Justdial",
+    "legalName": "Just Dial Limited",
+    "tagline": "India's Local Discovery & MSME Digital Growth Engine",
+    "founded": "1993",
+    "hq": "Mumbai, Maharashtra (250+ Cities Across India)",
+    "about": "Founded in 1993, Justdial has spent 30+ years connecting users across India with verified local businesses through mobile apps, web, WhatsApp, and the iconic 88888-88888 voice hotline. Serving 189.4M quarterly visitors with 54.7M active listings, 157.1M ratings and reviews, and 631,530 paid campaigns across 250+ cities and 11,000+ pin codes, Justdial powers local discovery, conversational commerce, and MSME digital growth.",
+    "mission": "To provide fast, free, reliable, and comprehensive information to our users about local businesses and enable discovery and transactions for all products and services.",
+    "stats": {
+      "Quarterly Visitors": "189.4M",
+      "Active Listings": "54.7M",
+      "Cities Serviced": "250+",
+      "Paid Campaigns": "631,530"
+    },
+    "contact": {
+      "sales": "business@justdial.com",
+      "support": "support@justdial.com",
+      "phone": "88888 88888"
+    }
+  },
+  "policies": {
+    "refund": "Justdial paid campaigns and MSME software subscriptions are governed by a transparent prepaid service policy. If a newly activated campaign experiences a verified provisioning or billing discrepancy, merchants may raise a billing dispute within 7 days of activation for pro-rata adjustment or credit toward active campaigns through the merchant portal or relationship manager.",
+    "freeTrial": "Every MSME can start immediately at zero cost with the JD Verified Free Listing across web, mobile, WhatsApp, and 88888-88888. Assisted product walkthroughs and sandbox demos are available for paid packs including JD Sixer Pack, Smart Assist 24/7 Voice Agent, and JD Omni before committing to a paid plan.",
+    "billing": "Justdial operates on a prepaid advance subscription model with monthly and annual billing cycles. Annual upfront plans receive a 20 percent discount on illustrative prototype tiers shown here; actual enterprise and high-demand category quotes vary by city tier, pin code, and category competition. All prices are in INR (₹) excluding applicable GST.",
+    "cancellation": "Merchants can manage renewals, pause auto-renewals, or request plan adjustments anytime via the Justdial Merchant Portal or by contacting business@justdial.com. Active prepaid campaigns remain live through the end of the current paid cycle, and business listing profile data is retained so free organic visibility continues uninterrupted.",
+    "sla": "Justdial guarantees 99.9% monthly platform uptime for merchant dashboards, lead routing, and storefront services, and 99.99% availability for Smart Assist 24/7 Voice Agent and 88888-88888 telephony routing. Paid merchants receive 24x7 portal, WhatsApp, and priority phone support.",
+    "security": "Justdial protects merchant and buyer transactions with encrypted JD Pay UPI, QR, netbanking, and card rails, backed by Information Security Management System (ISMS) controls, TLS 1.3 encryption in transit, AES-256 encryption at rest, and Kona Site Defender edge protection against bots and payment fraud.",
+    "dataResidency": "All merchant profiles, call logs, lead records, and transaction data are processed and stored in India-hosted cloud regions in full compliance with the Information Technology Act, 2000 (IT Act 2000), RBI payment guidelines, and TRAI commercial communication norms.",
+    "support": "Justdial offers a 3-phase AI helpdesk paired with 24x7 merchant support across the Merchant Portal, WhatsApp Business support, email (support@justdial.com), and the 88888-88888 helpline, plus dedicated account managers for Growth, Metro Pro, and Enterprise tiers."
+  },
+  "categories": [
+    {
+      "id": "discovery-listings",
+      "name": "Discovery & Listings"
+    },
+    {
+      "id": "merchant-crm",
+      "name": "Merchant Ops & CRM"
+    },
+    {
+      "id": "voice-ai",
+      "name": "Voice AI & Automation"
+    },
+    {
+      "id": "storefront-pay",
+      "name": "Storefront & JD Pay"
+    },
+    {
+      "id": "b2b-boosters",
+      "name": "B2B & Biz Boosters"
+    }
+  ],
+  "products": [
+    {
+      "id": "jd-free-listing",
+      "name": "JD Verified Free Listing",
+      "category": "Discovery & Listings",
+      "categoryId": "discovery-listings",
+      "tagline": "Put your business on India's largest local discovery network for free.",
+      "summary": "Claim and verify your business profile across Justdial web, app, WhatsApp, and 88888-88888 voice search with photos, hours, and customer reviews.",
+      "description": "JD Verified Free Listing gives every local shop, clinic, service provider, and MSME an official digital storefront on Justdial's 54.7M+ listing network. Once verified, customers searching across 250+ cities and 11,000+ pin codes can view your address, operating hours, service categories, photos, and verified customer ratings.\n\nMerchants manage updates anytime through the self-serve portal or mobile app and can upgrade seamlessly to paid visibility packs whenever they want prioritized ranking or instant lead alerts.",
+      "keyFeatures": [
+        "Verified business badge & NAP profile",
+        "Presence across Web, App, WhatsApp & 88888-88888",
+        "Business hours, pin-code mapping & directions",
+        "Photo gallery & service catalogue tags",
+        "Customer ratings & reviews collection",
+        "Self-serve merchant profile editor"
+      ],
+      "specs": {
+        "Coverage": "250+ cities, 11,000+ pin codes",
+        "Channels": "Web, App, WhatsApp, 88888-88888",
+        "Verification": "OTP & GST/KYC check",
+        "Support": "AI Helpdesk & Portal",
+        "Data residency": "India (IT Act 2000)"
+      },
+      "integrations": [
+        "JD Business Suite",
+        "JD Pay Integrated Checkout",
+        "WhatsApp Business"
+      ],
+      "tiers": [
+        {
+          "name": "Free",
+          "priceMonthly": 0,
+          "priceAnnualMonthly": 0,
+          "unit": "per month",
+          "highlights": [
+            "Verified business profile",
+            "Organic search visibility",
+            "Customer ratings & reviews",
+            "Up to 10 business photos"
+          ],
+          "limits": {
+            "Locations": "1 outlet",
+            "Photos": "Up to 10"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Express KYC Verification",
+          "price": "₹499 one-time",
+          "desc": "Priority document review and fast-track verified badge activation."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Is JD Verified Free Listing really free forever?",
+          "a": "Yes. Claiming and maintaining a verified basic business listing on Justdial costs ₹0 per month with no hidden renewal fee."
+        },
+        {
+          "q": "How long does verification take?",
+          "a": "Phone OTP verification completes in minutes, and KYC review typically finishes within 24 hours."
+        }
+      ]
+    },
+    {
+      "id": "jd-tier23-growth",
+      "name": "JD Tier II & III Growth Listing",
+      "category": "Discovery & Listings",
+      "categoryId": "discovery-listings",
+      "tagline": "Affordable high-intent local leads tailored for emerging Indian cities.",
+      "summary": "Boost search visibility and receive verified local customer inquiries across Tier II and Tier III towns at MSME-friendly pricing.",
+      "description": "Designed specifically for growing MSMEs outside metro hubs, JD Tier II & III Growth Listing elevates your listing above unverified organic results in local city and pin-code searches. Customers calling 88888-88888 or browsing via Justdial WhatsApp and mobile apps are routed straight to your business.\n\nBuilt-in instant SMS and WhatsApp lead notifications ensure you never miss a buyer inquiry, while category and pin-code targeting stretches every rupee of your marketing budget.",
+      "keyFeatures": [
+        "Priority placement in Tier II & III city searches",
+        "Instant SMS & WhatsApp lead alerts",
+        "Pin-code and local area targeting",
+        "88888-88888 voice hotline lead routing",
+        "Monthly inquiry & call summary report"
+      ],
+      "specs": {
+        "Target Markets": "Tier II & Tier III cities",
+        "Lead Delivery": "Real-time App, SMS & WhatsApp",
+        "Hotline Routing": "88888-88888 included",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Business Suite",
+        "Merchant Call Assist",
+        "WhatsApp Business"
+      ],
+      "tiers": [
+        {
+          "name": "Starter",
+          "priceMonthly": 1500,
+          "priceAnnualMonthly": 1200,
+          "unit": "per month",
+          "highlights": [
+            "Priority listing in 1 primary category",
+            "Up to 3 pin codes targeted",
+            "Instant SMS & WhatsApp alerts"
+          ],
+          "limits": {
+            "Categories": "1",
+            "Pin codes": "Up to 3"
+          }
+        },
+        {
+          "name": "Growth",
+          "priceMonthly": 3000,
+          "priceAnnualMonthly": 2400,
+          "unit": "per month",
+          "highlights": [
+            "Priority listing in up to 3 categories",
+            "Full city + 10 pin-code targeting",
+            "88888-88888 call routing + call logs"
+          ],
+          "limits": {
+            "Categories": "Up to 3",
+            "Pin codes": "Up to 10"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Extra Pin-Code Pack",
+          "price": "₹500 / month",
+          "desc": "Expand local campaign reach to 5 additional surrounding pin codes."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What does JD Tier II & III Growth Listing cost?",
+          "a": "Starter is ₹1,500/month (₹1,200/month billed annually) and Growth is ₹3,000/month (₹2,400/month billed annually)."
+        },
+        {
+          "q": "Can I target neighbouring towns?",
+          "a": "Yes, you can add extra pin codes anytime or upgrade to Multi-City campaigns."
+        }
+      ]
+    },
+    {
+      "id": "jd-top-position",
+      "name": "JD Top Position Package",
+      "category": "Discovery & Listings",
+      "categoryId": "discovery-listings",
+      "tagline": "Capture top-of-page visibility in high-intent local searches.",
+      "summary": "Lock in premier top-slot placement for high-converting categories across major cities and metros to maximize call and quote volume.",
+      "description": "JD Top Position Package puts your business front and center when buyers are ready to transact. In competitive verticals like clinics, home services, restaurants, coaching, and real estate, appearing in the top positions drives the highest share of direct calls and WhatsApp inquiries.\n\nIncludes featured trust badges, highlighted service tags, and priority placement across both text search and voice-assisted referrals.",
+      "keyFeatures": [
+        "Top-slot category search placement",
+        "JD Featured Partner badge on listing card",
+        "High-intent buyer call & quote routing",
+        "Peak-hour bid & visibility optimization",
+        "Dedicated category performance analytics"
+      ],
+      "specs": {
+        "Placement": "Top positions (Web, App, Voice)",
+        "Coverage": "City or Metro clusters",
+        "Analytics": "Real-time impressions & leads",
+        "Uptime SLA": "99.9%",
+        "Support": "Priority phone & portal"
+      },
+      "integrations": [
+        "JD Sixer Pack",
+        "JD Analytics & ORM Pro",
+        "Smart Assist 24/7 Voice Agent"
+      ],
+      "tiers": [
+        {
+          "name": "City",
+          "priceMonthly": 4500,
+          "priceAnnualMonthly": 3600,
+          "unit": "per month",
+          "highlights": [
+            "Top-slot rotation in 1 city",
+            "Up to 3 priority categories",
+            "Featured Partner badge"
+          ],
+          "limits": {
+            "Cities": "1",
+            "Categories": "Up to 3"
+          }
+        },
+        {
+          "name": "Metro Pro",
+          "priceMonthly": 9000,
+          "priceAnnualMonthly": 7200,
+          "unit": "per month",
+          "highlights": [
+            "Tier-1 Metro top-position priority",
+            "Up to 6 priority categories",
+            "Dedicated account manager"
+          ],
+          "limits": {
+            "Cities": "1 Tier-1 Metro",
+            "Categories": "Up to 6"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Video Banner Showcase",
+          "price": "₹1,200 / month",
+          "desc": "Display a 30-second promo reel directly on your top-position search card."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What is the difference between City and Metro Pro?",
+          "a": "City targets non-metro or single-city demand at ₹4,500/month, while Metro Pro covers high-volume Tier-1 metros like Mumbai, Delhi NCR, and Bengaluru at ₹9,000/month."
+        }
+      ]
+    },
+    {
+      "id": "jd-multicity",
+      "name": "JD Multi-City & National Campaign",
+      "category": "Discovery & Listings",
+      "categoryId": "discovery-listings",
+      "tagline": "Scale brand discovery across states and all 250+ Indian cities.",
+      "summary": "Unified multi-city advertising and centralized lead routing for regional chains, D2C brands, and national franchise networks.",
+      "description": "JD Multi-City & National Campaign empowers multi-branch enterprises, franchise networks, and pan-India service brands to run coordinated discovery campaigns across multiple regions or all 250+ cities from one central contract.\n\nLeads are geo-routed automatically to the nearest branch or central call center, with consolidated city-wise ROI dashboards and dedicated enterprise account governance.",
+      "keyFeatures": [
+        "Pan-India or multi-state campaign management",
+        "Automated geo-routing to nearest branch",
+        "Centralized billing & consolidated ROI reporting",
+        "Custom category & keyword bundles",
+        "Dedicated enterprise account team"
+      ],
+      "specs": {
+        "Reach": "Up to 250+ cities & 11,000+ pin codes",
+        "Lead Routing": "Geo-fenced branch & API webhook",
+        "Uptime SLA": "99.99%",
+        "Support": "Dedicated Account Manager + 24x7",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "Universal Business Listing (UBL)",
+        "JD Sixer Pack",
+        "JD Omni Enterprise + Microsite"
+      ],
+      "tiers": [
+        {
+          "name": "Regional",
+          "priceMonthly": 15000,
+          "priceAnnualMonthly": 12000,
+          "unit": "per month",
+          "highlights": [
+            "Coverage across up to 15 cities",
+            "Automated branch geo-routing",
+            "Regional performance dashboard"
+          ],
+          "limits": {
+            "Cities": "Up to 15",
+            "Branches": "Up to 25"
+          }
+        },
+        {
+          "name": "National",
+          "priceMonthly": 35000,
+          "priceAnnualMonthly": 28000,
+          "unit": "per month",
+          "highlights": [
+            "Pan-India coverage across 250+ cities",
+            "Unlimited branch geo-routing + CRM webhook",
+            "Executive quarterly business reviews"
+          ],
+          "limits": {
+            "Cities": "250+",
+            "Branches": "Unlimited"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Custom CRM Webhook Connector",
+          "price": "₹3,000 / month",
+          "desc": "Real-time bidirectional lead sync into enterprise ERP or custom CRM."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Can leads go to separate branch managers per city?",
+          "a": "Yes. Geo-fenced routing automatically dispatches every lead to the assigned branch phone number, WhatsApp, or CRM queue."
+        }
+      ]
+    },
+    {
+      "id": "jd-ubl",
+      "name": "Universal Business Listing (UBL)",
+      "category": "Discovery & Listings",
+      "categoryId": "discovery-listings",
+      "tagline": "Keep every store location accurate and synced everywhere.",
+      "summary": "Centralized listing management that keeps business hours, addresses, menus, and store attributes consistent across outlets.",
+      "description": "Universal Business Listing (UBL) eliminates inconsistent addresses, outdated phone numbers, and stale holiday hours across multi-outlet brands. Update your store metadata once in UBL and push verified updates cleanly across Justdial discovery surfaces and partner directories.\n\nIncludes bulk CSV/API import, duplicate listing suppression, and audit logs for brand compliance teams.",
+      "keyFeatures": [
+        "Single-dashboard NAP & hours sync",
+        "Duplicate listing detection & cleanup",
+        "Bulk CSV & REST API outlet updates",
+        "Holiday hours & seasonal menu scheduling",
+        "Storefront photo & attribute governance"
+      ],
+      "specs": {
+        "Sync Protocol": "Bulk CSV + REST API",
+        "Duplicate Shield": "Automated detection",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Verified Free Listing",
+        "JD Multi-City & National Campaign",
+        "JD AI Review Response Pack"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 2000,
+          "priceAnnualMonthly": 1600,
+          "unit": "per month",
+          "highlights": [
+            "Up to 5 outlets managed",
+            "Duplicate suppression",
+            "Scheduled holiday hours"
+          ],
+          "limits": {
+            "Outlets": "Up to 5"
+          }
+        },
+        {
+          "name": "Multi-Outlet",
+          "priceMonthly": 5000,
+          "priceAnnualMonthly": 4000,
+          "unit": "per month",
+          "highlights": [
+            "Up to 50 outlets managed",
+            "REST API & bulk CSV sync",
+            "Role-based branch approvals"
+          ],
+          "limits": {
+            "Outlets": "Up to 50"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Additional 25 Outlets",
+          "price": "₹1,500 / month",
+          "desc": "Extend UBL sync coverage by 25 extra retail or clinic branches."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Does UBL prevent unauthorized edits to my listing?",
+          "a": "Yes. Verified ownership locking ensures only approved brand administrators can modify official outlet details."
+        }
+      ]
+    },
+    {
+      "id": "jd-business",
+      "name": "JD Business Suite",
+      "category": "Merchant Ops & CRM",
+      "categoryId": "merchant-crm",
+      "tagline": "Manage leads, invoices, and customer follow-ups from one app.",
+      "summary": "All-in-one daily operations app for Indian MSMEs to track leads, send WhatsApp quotes, and manage customer follow-ups.",
+      "description": "JD Business Suite gives small and medium businesses a clean operational workspace right inside their merchant portal. Every incoming Justdial inquiry, phone callback request, and WhatsApp lead lands in a single organized inbox with status tags and follow-up reminders.\n\nMerchants can send branded digital quotations, track deal closures, and manage staff assignments without needing separate complex enterprise CRM software.",
+      "keyFeatures": [
+        "Unified Justdial lead & inquiry inbox",
+        "Follow-up reminders & status pipeline",
+        "1-click WhatsApp quote & catalog sharing",
+        "Staff lead assignment & activity log",
+        "GST-ready digital estimate templates"
+      ],
+      "specs": {
+        "Access": "Web Portal + Android & iOS",
+        "Notifications": "Push, SMS, WhatsApp",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Tier II & III Growth Listing",
+        "JD Pay Integrated Checkout",
+        "Merchant Call Assist"
+      ],
+      "tiers": [
+        {
+          "name": "Basic",
+          "priceMonthly": 1500,
+          "priceAnnualMonthly": 1200,
+          "unit": "per user / month",
+          "highlights": [
+            "Unified lead inbox",
+            "Follow-up reminders",
+            "WhatsApp quote templates"
+          ],
+          "limits": {
+            "Leads/month": "Up to 500",
+            "Users": "Up to 3"
+          }
+        },
+        {
+          "name": "Pro",
+          "priceMonthly": 2500,
+          "priceAnnualMonthly": 2000,
+          "unit": "per user / month",
+          "highlights": [
+            "Unlimited leads & custom stages",
+            "Team lead routing & SLA alerts",
+            "Automated follow-up sequences"
+          ],
+          "limits": {
+            "Leads/month": "Unlimited",
+            "Users": "Up to 15"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Extra Team Seat",
+          "price": "₹400 / user / month",
+          "desc": "Add another sales or front-desk staff login to your workspace."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Does JD Business Suite work on mobile phones?",
+          "a": "Yes, merchants can manage leads, quotes, and reminders on both desktop web and the Justdial mobile app."
+        }
+      ]
+    },
+    {
+      "id": "jd-sixer-pack",
+      "name": "JD Sixer Pack",
+      "category": "Merchant Ops & CRM",
+      "categoryId": "merchant-crm",
+      "tagline": "Six powerhouse merchant growth tools bundled into one high-ROI suite.",
+      "summary": "Our flagship 6-in-1 merchant bundle combining Parallel Calling, Leads Dashboard, CRM Tools, AI Review Management, Business Dashboard, and Competition Trends.",
+      "description": "JD Sixer Pack brings together Justdial's six core merchant acceleration capabilities so growing businesses capture more leads, respond faster, protect their online reputation, and outsmart local competitors.\n\nWith Parallel Calling, buyer calls ring multiple staff numbers simultaneously so high-intent leads never hit a busy signal. Paired with the Leads Dashboard, built-in CRM Tools, AI Review Management, real-time Business Dashboard, and local Competition Trends, JD Sixer Pack gives MSMEs complete end-to-end revenue visibility.",
+      "keyFeatures": [
+        "Parallel Calling (simultaneous multi-agent ring so zero calls drop)",
+        "Leads Dashboard (real-time inquiry feed, source & conversion tracking)",
+        "CRM Tools (pipeline stages, reminders & WhatsApp follow-ups)",
+        "AI Review Management (instant sentiment tracking & AI-drafted replies)",
+        "Business Dashboard (views, calls, ROI & campaign health metrics)",
+        "Competition Trends (local category benchmarks & share-of-voice insights)"
+      ],
+      "specs": {
+        "Bundle": "6-in-1 Growth & CRM Suite",
+        "Parallel Ring": "Up to 10 simultaneous numbers",
+        "AI Reviews": "Auto-drafted multilingual replies",
+        "Benchmarking": "Pin-code & city Competition Trends",
+        "Uptime SLA": "99.95%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Top Position Package",
+        "Smart Assist 24/7 Voice Agent",
+        "JD Pay Integrated Checkout"
+      ],
+      "tiers": [
+        {
+          "name": "Growth",
+          "priceMonthly": 6000,
+          "priceAnnualMonthly": 4800,
+          "unit": "per month",
+          "highlights": [
+            "Parallel Calling (up to 4 staff lines)",
+            "Leads Dashboard & CRM Tools",
+            "AI Review Management",
+            "Business Dashboard & Competition Trends"
+          ],
+          "limits": {
+            "Parallel lines": "4",
+            "Team users": "Up to 5"
+          }
+        },
+        {
+          "name": "Scale",
+          "priceMonthly": 11000,
+          "priceAnnualMonthly": 8800,
+          "unit": "per month",
+          "highlights": [
+            "Parallel Calling (up to 10 staff lines + recording)",
+            "Multi-branch Leads & Business Dashboards",
+            "Unlimited CRM Tools & AI Review Management",
+            "Deep Competition Trends & priority support"
+          ],
+          "limits": {
+            "Parallel lines": "10",
+            "Team users": "Up to 20"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Call Recording Archive (1 Year)",
+          "price": "₹900 / month",
+          "desc": "Retain encrypted Parallel Calling audio recordings for 12 months."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What 6 tools are included in JD Sixer Pack?",
+          "a": "JD Sixer Pack includes Parallel Calling, Leads Dashboard, CRM Tools, AI Review Management, Business Dashboard, and Competition Trends."
+        },
+        {
+          "q": "What does JD Sixer Pack cost?",
+          "a": "Growth is ₹6,000/month (₹4,800/month billed annually) and Scale is ₹11,000/month (₹8,800/month billed annually)."
+        }
+      ]
+    },
+    {
+      "id": "jd-analytics",
+      "name": "JD Analytics & ORM Pro",
+      "category": "Merchant Ops & CRM",
+      "categoryId": "merchant-crm",
+      "tagline": "Turn local search data and 157.1M+ review signals into growth.",
+      "summary": "Deep search demand analytics, online reputation management (ORM), and competitor benchmarking across Indian pin codes.",
+      "description": "JD Analytics & ORM Pro helps multi-location businesses and data-driven MSMEs understand exactly how buyers find them on Justdial. Track keyword impressions, click-to-call conversion rates, peak inquiry hours, and sentiment trends across your reviews.\n\nBenchmark your rating velocity and share-of-voice against nearby competitors so you can adjust pricing, staffing, and ad spend with confidence.",
+      "keyFeatures": [
+        "Search impression, call & click funnel analytics",
+        "Automated review sentiment & rating alerts",
+        "Local competitor share-of-voice benchmarks",
+        "Scheduled weekly PDF & CSV executive reports",
+        "Pin-code demand heatmaps"
+      ],
+      "specs": {
+        "Data Refresh": "Hourly metrics",
+        "Exports": "CSV, PDF, REST API",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Sixer Pack",
+        "JD AI Review Response Pack",
+        "Universal Business Listing (UBL)"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 3000,
+          "priceAnnualMonthly": 2400,
+          "unit": "per month",
+          "highlights": [
+            "Search & lead conversion dashboard",
+            "Review sentiment alerts",
+            "Monthly competitor snapshot"
+          ],
+          "limits": {
+            "Locations": "Up to 3"
+          }
+        },
+        {
+          "name": "Pro",
+          "priceMonthly": 5500,
+          "priceAnnualMonthly": 4400,
+          "unit": "per month",
+          "highlights": [
+            "Pin-code demand heatmaps",
+            "Real-time competitor benchmarks",
+            "Automated weekly reports & API export"
+          ],
+          "limits": {
+            "Locations": "Up to 25"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "BI Connector Feed",
+          "price": "₹1,500 / month",
+          "desc": "Stream raw analytics tables daily to BigQuery or Power BI."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Can I see which pin codes generate the most calls?",
+          "a": "Yes. Both Standard and Pro break down calls, views, and inquiries by pin code and category."
+        }
+      ]
+    },
+    {
+      "id": "jd-call-assist",
+      "name": "Merchant Call Assist",
+      "category": "Voice AI & Automation",
+      "categoryId": "voice-ai",
+      "tagline": "Never miss a customer call with smart routing and instant call-backs.",
+      "summary": "Virtual business number, missed-call SMS/WhatsApp auto-reply, call recording, and smart ring-group routing for busy teams.",
+      "description": "Merchant Call Assist upgrades your business phone workflow so every buyer inquiry gets answered or acknowledged immediately. When your shop floor is busy, missed calls automatically trigger a branded WhatsApp and SMS message with your store link and callback confirmation.\n\nIncludes virtual number masking, IVR greetings in English and regional Indian languages, and searchable call logs inside your merchant dashboard.",
+      "keyFeatures": [
+        "Instant missed-call WhatsApp & SMS auto-responder",
+        "Multi-number hunt group & round-robin ring",
+        "Custom bilingual IVR welcome greeting",
+        "Cloud call recording & searchable call logs",
+        "Caller number masking & spam filter"
+      ],
+      "specs": {
+        "Telephony": "Cloud DID + 88888-88888 bridge",
+        "Languages": "English, Hindi & 10+ Indian languages",
+        "Recording": "Encrypted cloud storage",
+        "Uptime SLA": "99.95%"
+      },
+      "integrations": [
+        "JD Business Suite",
+        "JD Sixer Pack",
+        "Smart Assist 24/7 Voice Agent"
+      ],
+      "tiers": [
+        {
+          "name": "Essential",
+          "priceMonthly": 2000,
+          "priceAnnualMonthly": 1600,
+          "unit": "per month",
+          "highlights": [
+            "1 virtual business number",
+            "Missed-call WhatsApp/SMS reply",
+            "Call logs & basic IVR"
+          ],
+          "limits": {
+            "Minutes": "1,000 mins / mo",
+            "Agents": "Up to 3"
+          }
+        },
+        {
+          "name": "Pro",
+          "priceMonthly": 4000,
+          "priceAnnualMonthly": 3200,
+          "unit": "per month",
+          "highlights": [
+            "Unlimited hunt-group routing",
+            "Encrypted call recordings + transcripts",
+            "Spam call shield & CRM sync"
+          ],
+          "limits": {
+            "Minutes": "3,500 mins / mo",
+            "Agents": "Up to 15"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Extra 1,000 Voice Minutes",
+          "price": "₹750 / month",
+          "desc": "Add 1,000 additional inbound/outbound cloud telephony minutes."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What happens when a customer calls after hours?",
+          "a": "Merchant Call Assist logs the missed call and sends an immediate WhatsApp/SMS confirmation promising a morning callback."
+        }
+      ]
+    },
+    {
+      "id": "jd-smart-assist",
+      "name": "Smart Assist 24/7 Voice Agent",
+      "category": "Voice AI & Automation",
+      "categoryId": "voice-ai",
+      "tagline": "Autonomous multilingual AI voice agent answering customers 24/7.",
+      "summary": "Real-time AI voice receptionist that answers customer calls 24/7, qualifies leads, shares quotes, and books appointments automatically.",
+      "description": "Smart Assist 24/7 Voice Agent gives every MSME an always-on, natural-sounding AI voice assistant trained on your Justdial business profile, service pricing, and FAQs. It greets callers in under a second across English, Hindi, and regional languages, captures requirements, answers product questions, and books callbacks or store visits directly into your calendar.\n\nWith the Inbound+Outbound tier, Smart Assist also follows up on warm web/WhatsApp inquiries automatically so no lead goes cold.",
+      "keyFeatures": [
+        "24/7 instant AI call answering (zero hold time)",
+        "Multilingual speech across English, Hindi & regional languages",
+        "Automated lead qualification & appointment booking",
+        "Instant WhatsApp summary & transcript per call",
+        "Warm outbound follow-up & reminder calls (Inbound+Outbound)",
+        "Live human handoff when requested"
+      ],
+      "specs": {
+        "Availability": "24/7/365",
+        "Voice Latency": "Low-latency streaming voice",
+        "Languages": "English, Hindi, Tamil, Telugu, Marathi & more",
+        "Uptime SLA": "99.99%",
+        "Data residency": "India (TRAI & IT Act 2000)"
+      },
+      "integrations": [
+        "JD Sixer Pack",
+        "Merchant Call Assist",
+        "JD Omni Enterprise + Microsite"
+      ],
+      "tiers": [
+        {
+          "name": "Inbound",
+          "priceMonthly": 5000,
+          "priceAnnualMonthly": 4000,
+          "unit": "per month",
+          "highlights": [
+            "24/7 AI inbound call handling",
+            "Lead capture & FAQ answering",
+            "Instant WhatsApp call summary"
+          ],
+          "limits": {
+            "AI Voice Mins": "1,500 mins / mo",
+            "Concurrent calls": "5"
+          }
+        },
+        {
+          "name": "Inbound+Outbound",
+          "priceMonthly": 9500,
+          "priceAnnualMonthly": 7600,
+          "unit": "per month",
+          "highlights": [
+            "24/7 inbound AI + automated outbound lead follow-ups",
+            "Appointment confirmation & renewal calls",
+            "Custom voice persona + CRM webhook sync"
+          ],
+          "limits": {
+            "AI Voice Mins": "4,000 mins / mo",
+            "Concurrent calls": "15"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Additional 1,000 AI Voice Minutes",
+          "price": "₹1,800 / month",
+          "desc": "Expand monthly inbound or outbound AI voice capacity."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What does Smart Assist 24/7 Voice Agent cost?",
+          "a": "Inbound is ₹5,000/month (₹4,000/month annually) and Inbound+Outbound is ₹9,500/month (₹7,600/month annually)."
+        },
+        {
+          "q": "Can Smart Assist transfer a call to a human?",
+          "a": "Yes. Complex or urgent calls are warm-transferred seamlessly to your staff phone line."
+        }
+      ]
+    },
+    {
+      "id": "jd-ai-reviews",
+      "name": "JD AI Review Response Pack",
+      "category": "Voice AI & Automation",
+      "categoryId": "voice-ai",
+      "tagline": "Respond to every customer review with brand-safe AI in seconds.",
+      "summary": "AI-powered review monitoring, negative-feedback escalation, and one-click brand-consistent responses across outlets.",
+      "description": "Ratings and reviews heavily influence local buyer trust on Justdial's 157.1M+ review ecosystem. JD AI Review Response Pack monitors incoming feedback in real time, drafts polite, context-aware replies matched to your brand tone, and flags low-star reviews for immediate manager outreach.\n\nSupports single outlets as well as franchise chains needing centralized approval workflows.",
+      "keyFeatures": [
+        "Instant AI-drafted replies to 1–5 star reviews",
+        "Negative sentiment escalation alerts",
+        "Brand tone & regional language presets",
+        "Auto-publish rules for 4–5 star reviews",
+        "Multi-branch review inbox"
+      ],
+      "specs": {
+        "Response Speed": "Real-time draft (<10s)",
+        "Escalation": "SMS, Email & WhatsApp",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Analytics & ORM Pro",
+        "Universal Business Listing (UBL)",
+        "JD Sixer Pack"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 1200,
+          "priceAnnualMonthly": 960,
+          "unit": "per month",
+          "highlights": [
+            "1 business location",
+            "Unlimited AI reply drafts",
+            "Low-rating instant alerts"
+          ],
+          "limits": {
+            "Locations": "1"
+          }
+        },
+        {
+          "name": "Multi-Location",
+          "priceMonthly": 2800,
+          "priceAnnualMonthly": 2240,
+          "unit": "per month",
+          "highlights": [
+            "Up to 15 business locations",
+            "Auto-reply rules & approval queue",
+            "Branch sentiment comparison"
+          ],
+          "limits": {
+            "Locations": "Up to 15"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "WhatsApp Review Request QR Kit",
+          "price": "₹400 / month",
+          "desc": "Automated post-visit WhatsApp links encouraging happy customers to rate you."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Can I review AI replies before they go public?",
+          "a": "Yes. You can approve replies one by one or enable auto-publishing only for positive 4 and 5 star reviews."
+        }
+      ]
+    },
+    {
+      "id": "jd-omni-starter",
+      "name": "JD Omni Starter Storefront",
+      "category": "Storefront & JD Pay",
+      "categoryId": "storefront-pay",
+      "tagline": "Launch a mobile-ready digital storefront and catalogue in hours.",
+      "summary": "Turnkey online storefront, digital product/service catalogue, and WhatsApp order capture for local retailers and service MSMEs.",
+      "description": "JD Omni Starter Storefront helps neighborhood retailers, clinics, salons, and service providers launch their own mobile-first website and online catalogue without hiring developers. Sync your inventory or service menu directly with your Justdial listing so buyers can browse prices and place orders 24/7.\n\nIncludes SSL hosting, WhatsApp order notifications, and seamless JD Pay checkout integration.",
+      "keyFeatures": [
+        "Mobile-first storefront & custom domain support",
+        "Digital product & service catalogue manager",
+        "Direct WhatsApp cart & order notifications",
+        "SEO-ready local business schema",
+        "Built-in JD Pay checkout hook"
+      ],
+      "specs": {
+        "Hosting": "Cloud SSL included",
+        "Setup Time": "Same-day launch templates",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Pay Integrated Checkout",
+        "JD Verified Free Listing",
+        "JD Business Suite"
+      ],
+      "tiers": [
+        {
+          "name": "Starter",
+          "priceMonthly": 3500,
+          "priceAnnualMonthly": 2800,
+          "unit": "per month",
+          "highlights": [
+            "Turnkey storefront + SSL",
+            "Up to 250 catalogue items",
+            "WhatsApp order notifications"
+          ],
+          "limits": {
+            "SKUs / Services": "Up to 250"
+          }
+        },
+        {
+          "name": "Plus",
+          "priceMonthly": 6000,
+          "priceAnnualMonthly": 4800,
+          "unit": "per month",
+          "highlights": [
+            "Custom domain + 2,000 catalogue items",
+            "Discount coupons & appointment slots",
+            "GST invoice generation"
+          ],
+          "limits": {
+            "SKUs / Services": "Up to 2,000"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Catalogue Onboarding Service",
+          "price": "₹2,000 one-time",
+          "desc": "Assisted upload and formatting of up to 500 SKUs and product images."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Do I need coding skills to run JD Omni Starter?",
+          "a": "No. Pick a template, upload your products or services, and publish your storefront in a few clicks."
+        }
+      ]
+    },
+    {
+      "id": "jd-omni-pro",
+      "name": "JD Omni Enterprise + Microsite",
+      "category": "Storefront & JD Pay",
+      "categoryId": "storefront-pay",
+      "tagline": "Multi-branch commerce, custom microsites, and ERP-ready scale.",
+      "summary": "Full-featured omnichannel storefront with branch-level microsites, inventory sync, delivery partner hooks, and custom branding.",
+      "description": "JD Omni Enterprise + Microsite powers established retail chains, healthcare groups, and multi-outlet brands needing branded storefronts with localized city/branch microsites. Each branch gets localized inventory, pricing, and pickup/delivery windows while head office keeps unified visibility.\n\nIncludes role-based store permissions, Kona Site Defender security, and custom API integrations.",
+      "keyFeatures": [
+        "Dedicated city & branch microsites",
+        "Multi-warehouse / multi-store inventory sync",
+        "Custom checkout flows & promo engine",
+        "REST API & ERP order webhooks",
+        "Kona Site Defender DDoS & bot protection"
+      ],
+      "specs": {
+        "Architecture": "Multi-tenant cloud + CDN",
+        "Security": "TLS 1.3 + Kona Site Defender",
+        "Uptime SLA": "99.99%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Pay Integrated Checkout",
+        "JD Multi-City & National Campaign",
+        "Universal Business Listing (UBL)"
+      ],
+      "tiers": [
+        {
+          "name": "Business",
+          "priceMonthly": 8000,
+          "priceAnnualMonthly": 6400,
+          "unit": "per month",
+          "highlights": [
+            "Up to 10 branch microsites",
+            "10,000 SKUs & coupon engine",
+            "Role-based branch admin"
+          ],
+          "limits": {
+            "Microsites": "Up to 10",
+            "SKUs": "10,000"
+          }
+        },
+        {
+          "name": "Enterprise",
+          "priceMonthly": 16000,
+          "priceAnnualMonthly": 12800,
+          "unit": "per month",
+          "highlights": [
+            "Unlimited branch microsites & SKUs",
+            "Custom ERP/logistics API hooks",
+            "Dedicated solutions engineer"
+          ],
+          "limits": {
+            "Microsites": "Unlimited",
+            "SKUs": "Unlimited"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Dedicated Staging Sandbox",
+          "price": "₹2,500 / month",
+          "desc": "Isolated UAT environment for testing custom themes and ERP integrations."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Can each store outlet manage its own stock?",
+          "a": "Yes. Branch managers can toggle item availability and local prices per microsite."
+        }
+      ]
+    },
+    {
+      "id": "jd-pay",
+      "name": "JD Pay Integrated Checkout",
+      "category": "Storefront & JD Pay",
+      "categoryId": "storefront-pay",
+      "tagline": "Fast, secure UPI, QR, card, and payment-link collections.",
+      "summary": "Unified digital payment gateway supporting UPI, dynamic QR, netbanking, cards, and instant WhatsApp payment links with ISMS safeguards.",
+      "description": "JD Pay Integrated Checkout lets merchants collect instant payments from customers directly inside their Justdial listing, JD Omni storefront, or via shareable WhatsApp/SMS payment links. Supports all major UPI apps, dynamic QR codes, RuPay/Visa/Mastercard, and netbanking.\n\nProtected by ISMS-certified security, automated reconciliation, and Kona Site Defender fraud screening.",
+      "keyFeatures": [
+        "UPI, dynamic QR, cards & netbanking",
+        "1-click WhatsApp & SMS payment links",
+        "Automated T+1 settlement & GST reconciliation",
+        "ISMS & Kona Site Defender fraud protection",
+        "Instant refund & partial-capture controls"
+      ],
+      "specs": {
+        "Payment Modes": "UPI, QR, Cards, Netbanking",
+        "Settlement": "T+1 bank settlement",
+        "Security": "ISMS, TLS 1.3, AES-256",
+        "Uptime SLA": "99.99%"
+      },
+      "integrations": [
+        "JD Omni Starter Storefront",
+        "JD Omni Enterprise + Microsite",
+        "JD Business Suite"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 1000,
+          "priceAnnualMonthly": 800,
+          "unit": "per month",
+          "highlights": [
+            "UPI, QR & payment links",
+            "T+1 settlement dashboard",
+            "WhatsApp receipt alerts"
+          ],
+          "limits": {
+            "Payment links": "Up to 500 / mo"
+          }
+        },
+        {
+          "name": "Merchant Plus",
+          "priceMonthly": 2500,
+          "priceAnnualMonthly": 2000,
+          "unit": "per month",
+          "highlights": [
+            "Unlimited payment links & subscriptions",
+            "Priority settlement & webhook reconciliation",
+            "Advanced fraud rules & multi-outlet split"
+          ],
+          "limits": {
+            "Payment links": "Unlimited"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Same-Day Instant Settlement",
+          "price": "₹600 / month",
+          "desc": "Enable on-demand instant payouts to your linked verified bank account."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Which payment methods does JD Pay support?",
+          "a": "JD Pay supports all UPI apps, dynamic QR codes, debit/credit cards, netbanking, and shareable payment links."
+        }
+      ]
+    },
+    {
+      "id": "jd-mart",
+      "name": "JD Mart B2B Verified Seller",
+      "category": "B2B & Biz Boosters",
+      "categoryId": "b2b-boosters",
+      "tagline": "Connect directly with wholesale buyers and bulk B2B procurement teams.",
+      "summary": "Verified B2B supplier storefront on JD Mart with bulk catalogue showcase, MOQ pricing, and high-value buyer inquiries.",
+      "description": "JD Mart B2B Verified Seller places manufacturers, wholesalers, distributors, and industrial suppliers in front of serious bulk buyers across India. Showcase technical specs, minimum order quantities (MOQ), GST verification, and multi-product catalogues.\n\nReceive direct phone, WhatsApp, and RFQ inquiries from procurement teams actively sourcing across 250+ cities.",
+      "keyFeatures": [
+        "Verified JD Mart B2B supplier badge",
+        "Bulk product catalogue with MOQ & spec sheets",
+        "Direct wholesale buyer RFQ & call routing",
+        "Pan-India industrial category visibility",
+        "GST & factory capability highlights"
+      ],
+      "specs": {
+        "Target Buyers": "Wholesalers, Distributors, Procurement",
+        "Catalogue": "Rich specs + MOQ pricing",
+        "Coverage": "Pan-India B2B network",
+        "Uptime SLA": "99.9%"
+      },
+      "integrations": [
+        "JD Conversational RFQ Booster",
+        "JD Rating & Trust Certification",
+        "JD Sixer Pack"
+      ],
+      "tiers": [
+        {
+          "name": "Supplier",
+          "priceMonthly": 7500,
+          "priceAnnualMonthly": 6000,
+          "unit": "per month",
+          "highlights": [
+            "JD Mart Verified Supplier storefront",
+            "Up to 100 B2B product listings",
+            "Priority bulk buyer RFQs"
+          ],
+          "limits": {
+            "B2B SKUs": "Up to 100"
+          }
+        },
+        {
+          "name": "Manufacturer Pro",
+          "priceMonthly": 18000,
+          "priceAnnualMonthly": 14400,
+          "unit": "per month",
+          "highlights": [
+            "Top B2B category banner & 1,000 SKUs",
+            "Pan-India distributor discovery",
+            "Dedicated B2B trade manager"
+          ],
+          "limits": {
+            "B2B SKUs": "Up to 1,000"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "360° Factory Walkthrough Embed",
+          "price": "₹2,000 / month",
+          "desc": "Showcase your manufacturing floor or warehouse directly to bulk buyers."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Who is JD Mart B2B Verified Seller built for?",
+          "a": "Manufacturers, wholesalers, exporters, and B2B distributors looking for verified bulk buyer inquiries across India."
+        }
+      ]
+    },
+    {
+      "id": "jd-biz-boosters",
+      "name": "Biz Boosters Visibility Pack",
+      "category": "B2B & Biz Boosters",
+      "categoryId": "b2b-boosters",
+      "tagline": "Seasonal and festival surge campaigns to multiply local reach.",
+      "summary": "On-demand promotional banners, category spotlights, and festival campaign bursts that amplify clicks and store walk-ins.",
+      "description": "Biz Boosters Visibility Pack gives MSMEs targeted promotional firepower during peak shopping seasons, wedding seasons, monsoon services, or grand store launches. Run eye-catching category banners and sponsored highlights without locking into year-round enterprise spend.\n\nPair Biz Boosters with JD Pay offers or WhatsApp coupons to convert high-intent local browsers into immediate store visits.",
+      "keyFeatures": [
+        "Sponsored category banner placements",
+        "Festival & seasonal surge ad bursts",
+        "Offer & coupon highlight ribbon on search cards",
+        "Geo-fenced local radius boosting",
+        "Click & walk-in coupon redemption tracking"
+      ],
+      "specs": {
+        "Formats": "Banners, Offer Ribbons, Spotlights",
+        "Targeting": "City, Pin code & Category",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Tier II & III Growth Listing",
+        "JD Omni Starter Storefront",
+        "JD Pay Integrated Checkout"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 3500,
+          "priceAnnualMonthly": 2800,
+          "unit": "per month",
+          "highlights": [
+            "Offer ribbon on search cards",
+            "Local pin-code spotlight boost",
+            "Click & impression report"
+          ],
+          "limits": {
+            "Active promos": "Up to 2"
+          }
+        },
+        {
+          "name": "Spotlight",
+          "priceMonthly": 7000,
+          "priceAnnualMonthly": 5600,
+          "unit": "per month",
+          "highlights": [
+            "City-wide category banner spotlight",
+            "Unlimited seasonal offer campaigns",
+            "Priority creative & placement review"
+          ],
+          "limits": {
+            "Active promos": "Unlimited"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Custom Festival Creative Pack",
+          "price": "₹999 one-time",
+          "desc": "Ready-to-publish Diwali, Eid, Onam, or New Year promotional banners."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "Can I change my promotional offer mid-month?",
+          "a": "Yes. You can update offer copy, discount badges, and landing links anytime from your dashboard."
+        }
+      ]
+    },
+    {
+      "id": "jd-trust-cert",
+      "name": "JD Rating & Trust Certification",
+      "category": "B2B & Biz Boosters",
+      "categoryId": "b2b-boosters",
+      "tagline": "Stand out with verified credentials, ratings badges, and buyer trust.",
+      "summary": "Official Justdial Trust Stamp, verified KYC/GST credential display, and review-collection widgets to boost buyer conversion.",
+      "description": "High-value buyers check credibility before picking up the phone. JD Rating & Trust Certification surfaces verified business age, GST/registration badges, and an official JD Trust Stamp prominently on your profile and search cards.\n\nIncludes embeddable rating badges for your own website and storefront plus WhatsApp review-invite links to build social proof faster.",
+      "keyFeatures": [
+        "JD Verified & Trust Stamp profile badge",
+        "Verified years-in-business & GST display",
+        "Embeddable JD Rating widget for websites",
+        "Automated post-purchase review invite links",
+        "Trust audit certificate for B2B proposals"
+      ],
+      "specs": {
+        "Verification": "GST, PAN & Physical/Video KYC",
+        "Widget": "Lightweight JS/HTML badge",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Verified Free Listing",
+        "JD Mart B2B Verified Seller",
+        "JD AI Review Response Pack"
+      ],
+      "tiers": [
+        {
+          "name": "Verified",
+          "priceMonthly": 1800,
+          "priceAnnualMonthly": 1440,
+          "unit": "per month",
+          "highlights": [
+            "JD Trust Stamp badge",
+            "GST & establishment year verification",
+            "Website rating badge widget"
+          ],
+          "limits": {
+            "Outlets": "1"
+          }
+        },
+        {
+          "name": "Trust Pro",
+          "priceMonthly": 3500,
+          "priceAnnualMonthly": 2800,
+          "unit": "per month",
+          "highlights": [
+            "Up to 10 verified outlets",
+            "Automated WhatsApp review collection",
+            "Downloadable B2B Trust Certificate"
+          ],
+          "limits": {
+            "Outlets": "Up to 10"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "Physical Storefront Trust Plaque",
+          "price": "₹799 one-time",
+          "desc": "QR-enabled Justdial Trust & Review standee shipped to your shop."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "How does JD Trust Certification help conversion?",
+          "a": "Displaying verified GST credentials, operating history, and live JD ratings increases buyer confidence and inquiry rates."
+        }
+      ]
+    },
+    {
+      "id": "jd-rfq-pro",
+      "name": "JD Conversational RFQ Booster",
+      "category": "B2B & Biz Boosters",
+      "categoryId": "b2b-boosters",
+      "tagline": "Qualify bulk buyer RFQs automatically via chat and voice.",
+      "summary": "AI-assisted Request for Quote (RFQ) qualification that captures quantity, delivery city, GST, and specs before alerting your sales team.",
+      "description": "JD Conversational RFQ Booster turns vague bulk inquiries into structured, sales-ready quotes. When a buyer requests pricing via Justdial web, WhatsApp, or voice, an automated conversational flow captures item specs, order quantity, delivery pin code, and target timeline.\n\nQualified RFQs arrive cleanly formatted in your CRM or WhatsApp with instant response templates so your sales team closes B2B deals faster.",
+      "keyFeatures": [
+        "Automated RFQ intake via Web, WhatsApp & Voice",
+        "Captures quantity, specs, GST & delivery pin code",
+        "Spam & low-intent inquiry filtering",
+        "1-click formal quotation PDF & WhatsApp reply",
+        "Instant lead priority scoring"
+      ],
+      "specs": {
+        "Channels": "Web, WhatsApp, Voice",
+        "Output": "Structured JSON + PDF quote",
+        "Uptime SLA": "99.9%",
+        "Data residency": "India"
+      },
+      "integrations": [
+        "JD Mart B2B Verified Seller",
+        "JD Business Suite",
+        "JD Sixer Pack"
+      ],
+      "tiers": [
+        {
+          "name": "Standard",
+          "priceMonthly": 2200,
+          "priceAnnualMonthly": 1760,
+          "unit": "per month",
+          "highlights": [
+            "Automated WhatsApp & Web RFQ intake",
+            "Up to 300 qualified RFQs/month",
+            "PDF quote templates"
+          ],
+          "limits": {
+            "Qualified RFQs": "Up to 300 / mo"
+          }
+        },
+        {
+          "name": "Bulk B2B",
+          "priceMonthly": 4800,
+          "priceAnnualMonthly": 3840,
+          "unit": "per month",
+          "highlights": [
+            "Unlimited RFQ qualification + Voice intake",
+            "Priority buyer scoring & CRM webhook",
+            "Custom industry spec questionnaires"
+          ],
+          "limits": {
+            "Qualified RFQs": "Unlimited"
+          }
+        }
+      ],
+      "addOns": [
+        {
+          "name": "ERP Quote Sync Webhook",
+          "price": "₹1,000 / month",
+          "desc": "Push qualified RFQ payloads straight into Tally, Zoho, or custom ERP."
+        }
+      ],
+      "faqs": [
+        {
+          "q": "What details does the RFQ Booster collect?",
+          "a": "It automatically collects product category, required quantity/MOQ, delivery city or pin code, GST status, and target delivery date."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+# Justdial Voice AI Hub & Voice LLM PM Workbench
+
+An end-to-end, configurable **Voice AI agent & PM experimentation workbench** built for **Justdial** (Just Dial Limited) — pairing a Justdial MSME & Voice AI storefront with an embedded conversational voice/text widget, an interactive LLM/RAG/Voice benchmarking playground, and a FastAPI orchestration backend.
+
+## Live Deployment & Case Study
+
+- **Frontend (Vercel):** <https://justdial-voice-apm.vercel.app>
+- **Playground (Workbench):** <https://justdial-voice-apm.vercel.app/playground/playground.html>
+- **Live Voice Agent:** <https://justdial-voice-apm.vercel.app/playground/voice.html>
+- **2D RAG Explorer:** <https://justdial-voice-apm.vercel.app/playground/rag.html>
+- **Backend API (Railway):** <https://justdial-voice-api-production.up.railway.app>
+- **PM Case Study:** *Link to Case Study*
+
+> **Reviewer Quick-Start (BYO-Key):** The public Railway backend hosts zero personal API keys (`keys_env` are all `false`). Open **API Keys / ⚙ Settings** in the top bar (or inside the bottom-right **"Ask Justdial Voice AI"** widget), paste your Gemini API key (and optional ElevenLabs key, or switch ASR/TTS to `browser` / `gemini`), and start chatting or testing voice.
+
+## 3-Layer Architecture
+
+1. **Storefront + Embedded Voice Widget (justdial-voice-hub/):**
+   - Reskinned Justdial Business & Voice AI Hub (`index.html`, `products.html`, `product.html`, `pricing.html`, `support.html`, `about.html`) driven by `data/catalog.json` (18 Justdial MSME & Voice AI packages across 5 categories, in INR `₹`).
+   - Embedded **"Ask Justdial Voice AI"** widget (`assets/widget.js`) supporting text + live mic VAD endpointing, barge-in interruption, starter prompts, and real-time sync with the site's shopping cart (`assets/cart.js`).
+2. **Voice LLM PM Workbench (playground/, symlinked at justdial-voice-hub/playground):**
+   - **Playground (playground.html):** Batch vs. Streaming comparison, 3 one-click Justdial Persona Presets (*MSME Growth & Smart Assist*, *Support Phase 3 & KYC*, *JD Genie Quote Concierge*), RAG vs. RAG-less vs. None toggle, top-k & rerank controls, tool toggles, context/token inspector, and per-stage latency bars.
+   - **Live Voice (voice.html):** Turn-based mic → VAD → ASR → LLM → TTS → Web Audio loop with echo-aware barge-in and per-stage Time-to-First-Audio (TTFA) pie chart.
+   - **RAG Explorer (rag.html):** Interactive 2D PCA + KMeans cluster scatter plot over `215` indexed chunks with live query projection and retrieved-chunk connectors.
+3. **FastAPI Backend (backend/):**
+   - **LLM Orchestrator (app/llm/):** Supports Gemini (`gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) with verbatim + summarized conversation memory and native tool calling.
+   - **Tool Registry (app/tools/):** 11 deterministic cart, pricing, annual savings, sorting, and product-resolution tools in `₹` (`JD-` order IDs).
+   - **RAG Pipeline (app/rag/):** Prebuilt FAISS `IndexFlatIP` over `215` chunks (`3072`-d `gemini-embedding-2` by default, with `light` OpenAI and `rich` local MiniLM profiles also supported) + LLM/cross-encoder reranking.
+   - **Speech (app/asr/, app/tts/):** Swappable ASR & TTS across ElevenLabs (`scribe_v1` / `eleven_turbo_v2_5`, default), Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash-tts`), OpenAI, and browser Web Speech API.
+
+## Justdial Knowledge & Catalog Highlights
+
+- **18 MSME & Voice AI Packages (catalog.json):** Spanning *Discovery & Listings* (`JD Verified Free Listing`, `JD Tier II & III Growth Listing`, `JD Top Position Package`, `JD Multi-City & National Campaign`, `Universal Business Listing`), *Merchant Ops & CRM* (`JD Business Suite`, `JD Sixer Pack` 6-in-1 suite, `JD Analytics & ORM Pro`), *Voice AI & Automation* (`Merchant Call Assist`, `Smart Assist 24/7 Voice Agent`, `JD AI Review Response Pack`), *Storefront & JD Pay* (`JD Omni Starter`, `JD Omni Enterprise + Microsite`, `JD Pay`), and *B2B & Biz Boosters* (`JD Mart`, `Biz Boosters`, `JD Rating & Trust Certification`, `JD Conversational RFQ Booster`).
+- **Supplemental Knowledge Docs (backend/data/docs/):**
+  - `support-voice-ai.md`: 3-Phase AI Support Roadmap (Ticket Bot → Chat Deflection → 24/7 Voice AI), 600/day WhatsApp Instant KYC & signboard/visiting-card OCR (`PAN`, `Passport`, `Driving Licence`, `Voter ID`), `JD Verified` vs. `JD Trust` badges, and AI lead qualification.
+  - `jd-genie.md`: Verified local-business quote ranges in `₹` across trending Indian categories (Pune Solar, Mumbai Spine Care, Delhi NCR AC Repair, Bengaluru Coworking, Jaipur Bridal, Ahmedabad Travel).
+
+## Run Locally
+
+```bash
+# 1. Backend (port 8100)
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp ../.env.example ../.env   # set GEMINI_API_KEY, ELEVENLABS_API_KEY (and optionally OPENAI_API_KEY)
+uvicorn app.main:app --reload --port 8100
+
+# 2. Frontend (from repo root, port 8200)
+python3 serve_nocache.py 8200 justdial-voice-hub
+```
+
+Open:
+
+- Storefront + Widget: <http://localhost:8200>
+- Playground Workbench: <http://localhost:8200/playground/playground.html>
+- Live Voice Agent: <http://localhost:8200/playground/voice.html>
+- 2D RAG Explorer: <http://localhost:8200/playground/rag.html>
