@@ -210,8 +210,8 @@
         '<label>Backend URL<input type="text" id="s-base" placeholder="http://localhost:8100" value="' + esc(localStorage.getItem(LS_BASE) || window.JD_API_BASE || "") + '"></label>' +
         '<label>OpenAI key<input type="password" id="s-koa" placeholder="sk-..." value="' + esc(k.openai || "") + '"></label>' +
         '<label>Gemini key<input type="password" id="s-kge" placeholder="AIza..." value="' + esc(k.gemini || "") + '"></label>' +
-        '<label>ElevenLabs key<input type="password" id="s-kel" placeholder="..." value="' + esc(k.elevenlabs || "") + '"></label>' +
-        '<div class="hintv">Stored only in this browser and sent per request. Blank = use the server\'s own keys.</div>' +
+        '<label>ElevenLabs key<input type="password" id="s-kel" placeholder="sk_... (optional; or use Browser ASR/TTS)" value="' + esc(k.elevenlabs || "") + '"></label>' +
+        '<div class="hintv">Gemini is needed for RAG + Gemini LLM; Browser ASR/TTS works with zero ElevenLabs key. Stored only in this browser (blank = server keys).</div>' +
       '</div>' +
 
       '<button id="nb-savecfg">Save settings</button>' +

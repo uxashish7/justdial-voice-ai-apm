@@ -139,9 +139,10 @@
     <form method="dialog">
       <h2>API keys</h2>
       <p class="hint">Stored in this browser's localStorage (shared with the playground), sent per request.</p>
+      <p class="hint">Gemini is needed for RAG + Gemini LLM; Browser ASR/TTS works with zero ElevenLabs key.</p>
       <label class="field"><span>OpenAI</span><input id="k_openai" type="password" placeholder="sk-..." /></label>
       <label class="field"><span>Gemini</span><input id="k_gemini" type="password" placeholder="AIza..." /></label>
-      <label class="field"><span>ElevenLabs</span><input id="k_elevenlabs" type="password" placeholder="..." /></label>
+      <label class="field"><span>ElevenLabs</span><input id="k_elevenlabs" type="password" placeholder="sk_... (optional; or use Browser ASR/TTS)" /></label>
       <label class="field"><span>Backend URL</span><input id="apiBase" type="text" /></label>
       <div class="dialog-actions">
         <button value="cancel" class="btn btn-ghost">Close</button>
