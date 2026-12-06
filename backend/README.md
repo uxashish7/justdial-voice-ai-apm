@@ -20,8 +20,8 @@ python -m app.scraping.scrape          # catalog.json -> data/docs/*.md
 python -m app.scraping.build_context   # data/docs/*.md -> data/context.md
 ```
 
-Produces 31 docs (7 topic docs + 24 product docs) and a single `context.md`
-(~18k words) used as the RAGless payload.
+Produces 27 docs (7 topic docs + 2 supplemental Justdial docs + 18 product docs) and a single `context.md`
+(\~9.2k words) used as the RAGless payload.
 
 ## Run the API
 
@@ -35,5 +35,6 @@ corpus is built.
 
 ## Config
 
-- `EMBEDDING_PROFILE` = `rich` (local sentence-transformers, default) or `light`
-  (OpenAI embeddings + LLM rerank, Railway-friendly). Used from Phase 3.
+- `EMBEDDING_PROFILE` = `gemini` (`gemini-embedding-2` 3072-d + Gemini rerank, default),
+  `light` (OpenAI embeddings + LLM rerank, Railway-friendly), or `rich` (local
+  sentence-transformers + cross-encoder). Used from Phase 3.

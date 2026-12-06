@@ -50,7 +50,7 @@
       asr: c.asr && c.asr !== "browser" ? c.asr : "elevenlabs",
       asr_language: c.asr_language || "en",
       tts: c.tts || "elevenlabs", voice: c.voice || "Sarah",
-      endpoint: c.endpoint || 700, buffer: c.buffer != null ? c.buffer : 120,
+      endpoint: c.endpoint || 450, buffer: c.buffer != null ? c.buffer : 120,
       barge: c.barge || "medium",
     };
   }
@@ -252,7 +252,7 @@
       temperature: num("#s-temp", 0.5), system_prompt: sys || null,
       knowledge: val("#s-know"), top_k: num("#s-topk", 4), rerank: settingsEl.querySelector("#s-rerank").checked,
       verbatim_turns: num("#s-verb", 6), tools_enabled: settingsEl.querySelector("#s-tools").checked,
-      asr: val("#s-asr"), asr_language: val("#s-asrlang"), endpoint: num("#s-endpoint", 700),
+      asr: val("#s-asr"), asr_language: val("#s-asrlang"), endpoint: num("#s-endpoint", 450),
       tts: val("#s-tts"), voice: val("#s-voice"), buffer: num("#s-buffer", 120), barge: val("#s-barge"),
     });
     localStorage.setItem(CFG_KEY, JSON.stringify(next));
@@ -283,18 +283,66 @@
       }).catch(function () {});
   }
 
-  // ---- chat turn (shared by text + voice) ----
-  function chatTurn(message, onText) {
+  // ---- chat turn (shared by text + voice, SSE streaming) ----
+  function chatTurn(message, onSentence) {
     var bubble = add("a", "...");
-    return fetch(getBase() + "/chat", { method: "POST", headers: authHeaders(true), body: chatBody(message) })
-      .then(function (r) { return r.json(); })
-      .then(function (d) {
-        if (d.error) { bubble.textContent = "Sorry, " + d.error; return null; }
-        bubble.textContent = d.text;
-        var calls = (d.meta && d.meta.tool_calls) || [];
-        if (calls.length) { var t = add("tools", "ran: " + calls.map(function (c) { return c.name; }).join(", ")); syncCart(); }
-        if (onText) onText(d.text, bubble);
-        return d;
+    var acc = "", pending = "", meta = null, hadError = false;
+    var sentenceChain = Promise.resolve();
+    function queueSentence(s) {
+      if (!onSentence || hadError || V.cancelled) return;
+      var t = s.trim();
+      if (!t) return;
+      sentenceChain = sentenceChain.then(function () { return onSentence(t); });
+    }
+    return fetch(getBase() + "/chat/stream", { method: "POST", headers: authHeaders(true), body: chatBody(message, "stream") })
+      .then(async function (r) {
+        if (!r.ok || !r.body) {
+          bubble.textContent = "Stream failed (" + r.status + ")";
+          return null;
+        }
+        var reader = r.body.getReader(), dec = new TextDecoder(), buf = "";
+        for (;;) {
+          if (onSentence && V.cancelled) { try { reader.cancel(); } catch (e) {} break; }
+          var res = await reader.read();
+          if (res.done) break;
+          buf += dec.decode(res.value, { stream: true });
+          var parts = buf.split("\n\n");
+          buf = parts.pop();
+          for (var i = 0; i < parts.length; i++) {
+            var lines = parts[i].split("\n");
+            var line = null;
+            for (var j = 0; j < lines.length; j++) {
+              if (lines[j].indexOf("data: ") === 0) { line = lines[j]; break; }
+            }
+            if (!line) continue;
+            var ev = JSON.parse(line.slice(6));
+            if (ev.type === "delta") {
+              acc += ev.text;
+              pending += ev.text;
+              bubble.textContent = acc;
+              msgs.scrollTop = msgs.scrollHeight;
+              var m;
+              while ((m = pending.match(/[^.!?]*[.!?]+\s/)) && m[0].trim().length > 2) {
+                queueSentence(m[0]);
+                pending = pending.slice(m[0].length);
+              }
+            } else if (ev.type === "error") {
+              hadError = true;
+              bubble.textContent = "Sorry, " + ev.error;
+            } else if (ev.type === "done") {
+              meta = ev.meta;
+              var calls = (meta && meta.tool_calls) || [];
+              if (calls.length) {
+                add("tools", "ran: " + calls.map(function (c) { return c.name; }).join(", "));
+                syncCart();
+              }
+            }
+          }
+        }
+        if (pending.trim()) queueSentence(pending);
+        await sentenceChain;
+        if (hadError) return null;
+        return { text: acc, meta: meta };
       })
       .catch(function (e) { bubble.textContent = "Connection error: " + e.message; return null; });
   }
@@ -317,7 +365,7 @@
   // ============ VOICE ============
   var V = { on: false, phase: "idle", stream: null, ac: null, an: null, buf: null,
             ttsAn: null, ttsBuf: null, rec: null, chunks: [], lastVoice: 0, noise: 0.01,
-            queue: [], src: null, playing: false, cancelled: false,
+            queue: [], src: null, playing: false, cancelled: false, streamingTts: false,
             echoGain: 0.4, bargeFrames: 0, playTs: 0 };
   var BARGE_GRACE = 140; // let echo coupling converge before judging interruptions
   var START_FRAMES = 3;  // sustained frames of voice before we start recording (rejects taps)
@@ -386,39 +434,51 @@
       var said = (d.text || "").trim();
       if (!isSpeech(said)) { V.phase = "listening"; status("listening..."); return; } // ignored: background noise
       add("u", said);
-      var chat = await chatTurn(said);
-      if (chat) await speak(chat.text); else resume();
-    } catch (e) { V.phase = "listening"; status("error: " + e.message); }
+      V.cancelled = false; V.streamingTts = true;
+      setMic("on", "thinking...");
+      var ttsState = { spoke: false };
+      var chat = await chatTurn(said, function (sentence) {
+        return speakSentence(sentence, ttsState);
+      });
+      V.streamingTts = false;
+      if (!V.cancelled && (!chat || !ttsState.spoke || (!V.playing && !V.queue.length))) resume();
+    } catch (e) { V.streamingTts = false; V.phase = "listening"; status("error: " + e.message); }
   }
 
-  // TTS via Web Audio + double-talk barge
-  async function speak(text) {
-    V.cancelled = false; V.phase = "thinking"; setMic("spk", "speaking...");
-    var c = cfg(), ab, ttsMs = 0;
+  // Sentence-by-sentence streaming TTS via Web Audio + double-talk barge
+  async function speakSentence(text, ttsState) {
+    if (V.cancelled) return;
+    var c = cfg(), ab;
     try {
       var r = await fetch(getBase() + "/tts", { method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, provider: c.tts, voice: c.voice }) });
-      if (!r.ok) { resume(); return; }
-      ttsMs = Number(r.headers.get("X-TTS-Ms") || 0); ab = await r.arrayBuffer();
-    } catch (e) { resume(); return; }
-    await new Promise(function (res) { setTimeout(res, c.buffer); });
+      if (!r.ok || V.cancelled) return;
+      ab = await r.arrayBuffer();
+    } catch (e) { return; }
     if (V.cancelled) return;
-    V.phase = "speaking"; V.playTs = performance.now(); V.bargeFrames = 0;
-    enqueue(ab);
+    if (!ttsState.spoke) {
+      ttsState.spoke = true;
+      await new Promise(function (res) { setTimeout(res, c.buffer); });
+      if (V.cancelled) return;
+      V.phase = "speaking"; V.playTs = performance.now(); V.bargeFrames = 0;
+      setMic("spk", "speaking...");
+    }
+    await enqueue(ab);
   }
   async function enqueue(ab) {
     if (V.cancelled) return;
     var b; try { b = await V.ac.decodeAudioData(ab.slice(0)); } catch (e) { return; }
+    if (V.cancelled) return;
     V.queue.push(b); if (!V.playing) playNext();
   }
   function playNext() {
     if (V.cancelled) { V.queue = []; V.playing = false; return; }
     var b = V.queue.shift();
-    if (!b) { V.playing = false; if (V.phase === "speaking") resume(); return; }
+    if (!b) { V.playing = false; if (V.phase === "speaking" && !V.streamingTts) resume(); return; }
     V.playing = true; var s = V.ac.createBufferSource(); s.buffer = b; s.connect(V.ttsAn);
     s.onended = function () { V.src = null; playNext(); }; V.src = s;
     if (!V.playTs) V.playTs = performance.now(); s.start();
   }
-  function stopAudio() { V.cancelled = true; V.queue = []; if (V.src) { try { V.src.onended = null; V.src.stop(); } catch (e) {} V.src = null; } V.playing = false; }
+  function stopAudio() { V.cancelled = true; V.streamingTts = false; V.queue = []; if (V.src) { try { V.src.onended = null; V.src.stop(); } catch (e) {} V.src = null; } V.playing = false; }
   function bargeIn() {
     stopAudio();
     var last = msgs.querySelectorAll(".nb-a"); if (last.length) last[last.length - 1].classList.add("cancelled");

@@ -3,11 +3,43 @@ breakdown, plus the data the visualization needs.
 """
 from __future__ import annotations
 
+import threading
 import time
+from collections import OrderedDict
+
+import numpy as np
 
 from app.rag import embed, index, rerank as reranker
 
 POOL_MULTIPLIER = 3   # candidates fetched before rerank = k * this (min 12)
+_QUERY_CACHE_MAX = 128
+_QUERY_CACHE: OrderedDict[tuple[str, str, str], np.ndarray] = OrderedDict()
+_CACHE_LOCK = threading.Lock()
+
+
+def _require_embed_key(api_key: str | None) -> None:
+    """Enforce BYO-key / env-key presence before serving cached embeddings."""
+    p = embed.profile()
+    if p == "gemini":
+        embed._gemini_key(api_key)
+    elif p == "light":
+        embed._openai_key(api_key)
+
+
+def _cached_embed_query(text: str, api_key: str | None) -> np.ndarray:
+    _require_embed_key(api_key)
+    cache_key = (embed.profile(), embed.model_label(), text.strip().lower())
+    with _CACHE_LOCK:
+        if cache_key in _QUERY_CACHE:
+            _QUERY_CACHE.move_to_end(cache_key)
+            return _QUERY_CACHE[cache_key]
+    vec = embed.embed_query(text, api_key)
+    with _CACHE_LOCK:
+        _QUERY_CACHE[cache_key] = vec
+        _QUERY_CACHE.move_to_end(cache_key)
+        while len(_QUERY_CACHE) > _QUERY_CACHE_MAX:
+            _QUERY_CACHE.popitem(last=False)
+    return vec
 
 
 def resolve_key(keys: dict[str, str] | None) -> str | None:
@@ -39,7 +71,7 @@ def query(text: str, k: int = 4, do_rerank: bool = False, api_key: str | None = 
     timing: dict[str, float] = {}
 
     t0 = time.perf_counter()
-    qvec = embed.embed_query(text, api_key)
+    qvec = _cached_embed_query(text, api_key)
     timing["embed_ms"] = (time.perf_counter() - t0) * 1000.0
 
     pool = max(k * POOL_MULTIPLIER, 12) if do_rerank else k

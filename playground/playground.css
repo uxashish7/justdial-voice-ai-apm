@@ -93,6 +93,16 @@ small.hint { margin: 0; }
 .cmp th:first-child, .cmp td:first-child { text-align: left; color: var(--muted); }
 .meta { margin-top: 14px; font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.econ-card {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 5px;
+}
+.econ-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.econ-row span { color: var(--muted); }
+.econ-row b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.econ-save { color: var(--ok) !important; font-weight: 600; }
+.econ-note { color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); padding-top: 4px; margin-top: 2px; }
+
 .tools-box { margin: -6px 0 16px; }
 .tools-actions { display: flex; gap: 6px; margin-bottom: 8px; }
 .btn.mini { padding: 4px 10px; font-size: 12px; }

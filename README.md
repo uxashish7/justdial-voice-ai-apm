@@ -26,7 +26,7 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
    - **LLM Orchestrator (app/llm/):** Supports Gemini (`gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) with verbatim + summarized conversation memory and native tool calling.
    - **Tool Registry (app/tools/):** 11 deterministic cart, pricing, annual savings, sorting, and product-resolution tools in `₹` (`JD-` order IDs).
    - **RAG Pipeline (app/rag/):** Prebuilt FAISS `IndexFlatIP` over `215` chunks (`3072`-d `gemini-embedding-2` by default, with `light` OpenAI and `rich` local MiniLM profiles also supported) + LLM/cross-encoder reranking.
-   - **Speech (app/asr/, app/tts/):** Swappable ASR & TTS across ElevenLabs (`scribe_v1` / `eleven_turbo_v2_5`, default), Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash-tts`), OpenAI, and browser Web Speech API.
+   - **Speech (app/asr/, app/tts/):** Swappable ASR & TTS across ElevenLabs (`scribe_v1` / `eleven_flash_v2_5`, default), Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash-tts`), OpenAI, and browser Web Speech API.
 
 ## Justdial Knowledge & Catalog Highlights
 

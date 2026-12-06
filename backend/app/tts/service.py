@@ -18,7 +18,7 @@ _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 PROVIDERS = ("openai", "gemini", "elevenlabs")
 _OPENAI_MODEL = "gpt-4o-mini-tts"
 _GEMINI_MODEL = "gemini-3.8-flash-tts"
-_ELEVEN_MODEL = "eleven_turbo_v2_5"
+_ELEVEN_MODEL = "eleven_flash_v2_5"
 
 # voice options surfaced to the frontend.
 VOICES = {

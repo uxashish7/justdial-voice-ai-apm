@@ -65,7 +65,52 @@ function setCmp(mode, lat) {
   $(p + "Ttft").textContent = Math.round(lat.llm_ttft_ms) + "ms";
   $(p + "Total").textContent = Math.round(lat.total_ms) + "ms";
 }
-function renderMeta(meta) {
+const INR_PER_USD = 85;
+const RAGLESS_BASELINE_TOKENS = 14600;
+// Illustrative API pricing ($ / 1M tokens) converted at ₹85/USD.
+const MODEL_PRICING_USD_PER_M = {
+  "gemini-flash": { in: 0.10, out: 0.40, label: "Gemini 3.5 Flash Lite" },
+  "gemini-pro": { in: 1.25, out: 10.00, label: "Gemini 3.1 Pro" },
+  "openai-lite": { in: 0.15, out: 0.60, label: "GPT-4o-mini" },
+  "openai-heavy": { in: 2.50, out: 10.00, label: "GPT-4o" },
+};
+function costPer1kInr(modelKey, promptTok, outTok) {
+  const r = MODEL_PRICING_USD_PER_M[modelKey] || MODEL_PRICING_USD_PER_M["gemini-flash"];
+  return ((promptTok * r.in + outTok * r.out) / 1_000_000) * 1000 * INR_PER_USD;
+}
+function formatInr(v) {
+  return "₹" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+}
+function renderUnitEconomics(meta, outputText = "") {
+  const box = $("unitEcon");
+  if (!box || !meta) return;
+  const promptTok = Number(meta.prompt_tokens || 0);
+  const outTok = outputText ? Math.max(1, Math.round(outputText.length / 4)) : 0;
+  const modelKey = meta.model_key || $("model").value || "gemini-flash";
+  const cost1k = costPer1kInr(modelKey, promptTok, outTok);
+  const cmpKey = modelKey === "openai-heavy" ? "gemini-flash" : "openai-heavy";
+  const cmpLabel = MODEL_PRICING_USD_PER_M[cmpKey].label;
+  const cmpCost1k = costPer1kInr(cmpKey, promptTok, outTok);
+  const ragActive = Boolean(meta.rag) || state.knowledge === "rag";
+  let savingsHtml = "";
+  if (ragActive && promptTok < RAGLESS_BASELINE_TOKENS) {
+    const baseCost1k = costPer1kInr(modelKey, RAGLESS_BASELINE_TOKENS, outTok);
+    const tokPct = Math.max(0, Math.round((1 - promptTok / RAGLESS_BASELINE_TOKENS) * 100));
+    const costPct = baseCost1k > 0 ? Math.max(0, Math.round((1 - cost1k / baseCost1k) * 100)) : 0;
+    savingsHtml = `<div class="econ-row"><span>vs. RAG-less (~14.6k tok)</span><b class="econ-save">-${tokPct}% tok · -${costPct}% ₹</b></div>`;
+  } else {
+    const modeLabel = state.knowledge === "ragless" ? "RAG-less (~14.6k baseline)" : "No RAG context";
+    savingsHtml = `<div class="econ-row"><span>Context mode</span><b>${modeLabel}</b></div>`;
+  }
+  box.innerHTML =
+    `<div class="econ-row"><span>Prompt / Out tokens</span><b>${promptTok.toLocaleString("en-IN")} / ~${outTok.toLocaleString("en-IN")}</b></div>` +
+    `<div class="econ-row"><span>Est. Cost / 1k turns</span><b>${formatInr(cost1k)}</b></div>` +
+    `<div class="econ-row"><span>Same turn (${cmpLabel})</span><b>${formatInr(cmpCost1k)}</b></div>` +
+    savingsHtml +
+    `<div class="econ-note">Est. LLM API cost (₹ @ 85/USD)</div>`;
+}
+
+function renderMeta(meta, outputText = "") {
   if (!meta) return;
   let txt =
     `model: ${meta.model}\nmode: ${meta.mode}\n` +
@@ -78,6 +123,7 @@ function renderMeta(meta) {
   }
   $("meta").textContent = txt;
   renderTrace(meta.tool_calls || []);
+  renderUnitEconomics(meta, outputText);
 }
 
 function renderTrace(calls) {
@@ -220,7 +266,7 @@ async function sendBatch(message) {
   const data = await r.json();
   if (data.error) { el.className = "msg msg-error"; el.textContent = data.error; return; }
   el.textContent = data.text;
-  renderLatency(data.latency); renderMeta(data.meta); setCmp("batch", data.latency);
+  renderLatency(data.latency); renderMeta(data.meta, data.text); setCmp("batch", data.latency);
 }
 
 async function sendStream(message) {
@@ -244,7 +290,7 @@ async function sendStream(message) {
       const ev = JSON.parse(line.slice(6));
       if (ev.type === "delta") { acc += ev.text; el.textContent = acc; $("messages").scrollTop = $("messages").scrollHeight; }
       else if (ev.type === "error") { el.className = "msg msg-error"; el.textContent = ev.error; }
-      else if (ev.type === "done") { renderLatency(ev.latency); renderMeta(ev.meta); setCmp("stream", ev.latency); }
+      else if (ev.type === "done") { renderLatency(ev.latency); renderMeta(ev.meta, acc); setCmp("stream", ev.latency); }
     }
   }
 }
@@ -425,6 +471,7 @@ function init() {
     state.session = newSession();
     $("messages").innerHTML = '<div class="msg msg-system">Conversation reset.</div>';
     refreshCart(); renderTrace([]);
+    if ($("unitEcon")) $("unitEcon").innerHTML = "<em>Send a message to calculate.</em>";
   });
   $("composer").addEventListener("submit", (e) => {
     e.preventDefault();

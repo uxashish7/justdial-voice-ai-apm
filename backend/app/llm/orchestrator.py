@@ -8,6 +8,7 @@ The same message assembly feeds both so streaming and batch are comparable.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import AsyncIterator
 
@@ -64,9 +65,22 @@ def _provider_for(model_key: str):
     return _PROVIDERS[spec.provider], spec
 
 
+_TRIVIAL_MESSAGES = frozenset({
+    "hi", "hello", "hey", "namaste",
+    "thanks", "thank you", "ok", "okay",
+    "bye", "goodbye", "good morning", "good evening",
+    "yes", "no", "stop",
+})
+
+
+def _is_trivial_message(message: str) -> bool:
+    norm = " ".join(re.sub(r"[^\w\s]", "", (message or "").lower()).split())
+    return norm in _TRIVIAL_MESSAGES
+
+
 def _retrieve(req: "ChatRequest", lat: Latency):
     """Run RAG retrieval if requested; returns (context_string_or_None, rag_meta)."""
-    if not req.use_rag:
+    if not req.use_rag or _is_trivial_message(req.message):
         return None, None
     from app.rag import service as rag_service
     res = rag_service.query(req.message, k=req.top_k, do_rerank=req.rerank,

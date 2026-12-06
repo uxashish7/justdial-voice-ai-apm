@@ -52,7 +52,7 @@ def available_keys() -> dict[str, bool]:
 
 
 # ---- embedding/rerank profile (Phase 3 uses this; declared here so it is central) ----
-# "gemini" = Google gemini-embedding-2 + Gemini rerank.
-# "light"  = OpenAI embeddings + LLM rerank (Railway friendly, no torch). Default.
+# "gemini" = Google gemini-embedding-2 + Gemini rerank. Default.
+# "light"  = OpenAI embeddings + LLM rerank (Railway friendly, no torch).
 # "rich"   = local sentence-transformers + cross-encoder (best for the demo).
-EMBEDDING_PROFILE = os.getenv("EMBEDDING_PROFILE", "light")
+EMBEDDING_PROFILE = os.getenv("EMBEDDING_PROFILE", "gemini")
