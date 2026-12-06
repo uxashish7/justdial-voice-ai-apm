@@ -24,7 +24,7 @@ from app.llm import tokens
 from app.llm.orchestrator import (
     ChatRequest, assemble_messages, cancel_last, reset_session, run_batch, run_stream,
 )
-from app.tools import cart_store
+from app.tools import cart_store, jd_ops_store
 from app.tools import registry as tools_registry
 from app.tts import service as tts_service
 
@@ -180,6 +180,18 @@ def cart(session_id: str) -> dict:
     }
 
 
+@app.get("/ops")
+def ops(session_id: str) -> dict:
+    leads = jd_ops_store.get_leads(session_id)
+    tickets = jd_ops_store.get_tickets(session_id)
+    return {
+        "leads": leads,
+        "tickets": tickets,
+        "lead_count": len(leads),
+        "ticket_count": len(tickets),
+    }
+
+
 @app.post("/chat")
 async def chat(body: ChatBody, request: Request):
     keys = resolve_keys(request)
@@ -212,6 +224,8 @@ def session_reset(payload: dict):
     sid = (payload or {}).get("session_id")
     if sid:
         reset_session(sid)
+        cart_store.clear(sid)
+        jd_ops_store.clear_ops(sid)
     return {"status": "ok"}
 
 

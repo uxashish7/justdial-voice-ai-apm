@@ -507,6 +507,9 @@ function applySavedControls() {
     );
   }
   if (typeof saved.tools_enabled === "boolean") $("toolsEnabled").checked = saved.tools_enabled;
+  if (saved.asr_language && [...$("asrLang").options].some((o) => o.value === saved.asr_language)) {
+    $("asrLang").value = saved.asr_language;
+  }
   if (saved.barge) $("barge").value = saved.barge;
   if (saved.endpoint) { $("endpoint").value = saved.endpoint; $("epVal").textContent = saved.endpoint; }
   if (saved.buffer != null) { $("buffer").value = saved.buffer; $("bufVal").textContent = saved.buffer; }
@@ -521,7 +524,7 @@ function persistConfig() {
     knowledge: know,
     tools_enabled: toolsOn,
     enabled_tools: toolsOn ? (prev.enabled_tools ?? null) : [],
-    asr: $("asr").value, tts: $("tts").value, voice: $("voice").value,
+    asr: $("asr").value, asr_language: $("asrLang").value, tts: $("tts").value, voice: $("voice").value,
     endpoint: Number($("endpoint").value), buffer: Number($("buffer").value),
     barge: $("barge").value,
   };

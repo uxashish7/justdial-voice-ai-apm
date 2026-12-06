@@ -97,7 +97,7 @@ function renderUnitEconomics(meta, outputText = "") {
     const baseCost1k = costPer1kInr(modelKey, RAGLESS_BASELINE_TOKENS, outTok);
     const tokPct = Math.max(0, Math.round((1 - promptTok / RAGLESS_BASELINE_TOKENS) * 100));
     const costPct = baseCost1k > 0 ? Math.max(0, Math.round((1 - cost1k / baseCost1k) * 100)) : 0;
-    savingsHtml = `<div class="econ-row"><span>vs. RAG-less (~14.6k tok)</span><b class="econ-save">-${tokPct}% tok · -${costPct}% ₹</b></div>`;
+    savingsHtml = `<div class="econ-row"><span>vs. RAG-less (~14.6k)</span><b class="econ-save">-${tokPct}% tok · -${costPct}% ₹</b></div>`;
   } else {
     const modeLabel = state.knowledge === "ragless" ? "RAG-less (~14.6k baseline)" : "No RAG context";
     savingsHtml = `<div class="econ-row"><span>Context mode</span><b>${modeLabel}</b></div>`;
@@ -142,6 +142,10 @@ function escapeArgs(a) {
   return s === "{}" ? "" : s.replace(/[<>&]/g, (m) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[m]));
 }
 
+function escHtml(s) {
+  return String(s ?? "").replace(/[<>&"']/g, (m) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
 async function refreshCart() {
   try {
     const r = await fetch(state.base + "/cart?session_id=" + encodeURIComponent(state.session));
@@ -149,8 +153,32 @@ async function refreshCart() {
     const box = $("cart");
     if (!d.items.length) { box.innerHTML = "<em>empty</em>"; return; }
     box.innerHTML = d.items.map((i) =>
-      `<div class="cline"><span>${i.product_name} · ${i.tier} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
+      `<div class="cline"><span>${escHtml(i.product_name)} · ${escHtml(i.tier)} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
     ).join("") + `<div class="ctotal"><span>Monthly</span><span>₹${Number(d.monthly_total).toLocaleString("en-IN")}/mo</span></div>`;
+  } catch { /* ignore */ }
+}
+
+async function refreshOps() {
+  const box = $("opsLog");
+  if (!box) return;
+  try {
+    const r = await fetch(state.base + "/ops?session_id=" + encodeURIComponent(state.session));
+    const d = await r.json();
+    const leads = d.leads || [];
+    const tickets = d.tickets || [];
+    if (!leads.length && !tickets.length) { box.innerHTML = "<em>none</em>"; return; }
+    const leadHtml = leads.map((l) => {
+      const tagCls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
+      const budget = l.budget_inr != null ? ` · ₹${Number(l.budget_inr).toLocaleString("en-IN")}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(l.lead_id)}</span><span class="${tagCls}">${escHtml(l.intent_score)} intent</span></div>` +
+        `<div class="ops-sub">${escHtml(l.caller_name)} · ${escHtml(l.category)} (${escHtml(l.city_pincode)})${budget}</div></div>`;
+    });
+    const tktHtml = tickets.map((t) => {
+      const kyc = t.kyc_doc_type ? ` · ${escHtml(t.kyc_doc_type)}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(t.ticket_id)}</span><span class="ops-tag">${escHtml(t.issue_type)}</span></div>` +
+        `<div class="ops-sub">${escHtml(t.business_name)}${kyc} — ${escHtml(t.summary)}</div></div>`;
+    });
+    box.innerHTML = [...leadHtml, ...tktHtml].join("");
   } catch { /* ignore */ }
 }
 
@@ -184,24 +212,44 @@ function body(message, mode) { return JSON.stringify(requestPayload(message, mod
 // Shared agent config consumed by the website widget (same-origin localStorage).
 const CFG_KEY = "jd_agent_config";
 
+const MSME_TOOLS = [
+  "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
+  "sort_products", "top_k_expensive", "remove_item", "checkout_item",
+  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+];
+
 const PERSONA_PRESETS = {
   msme: {
     knowledge: "rag",
     top_k: 4,
     tools_enabled: true,
-    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, or cart tools. If something is outside verified facts or tools, offer to connect the user to a Justdial tele-executive.",
+    enabled_tools: MSME_TOOLS,
+    asr_language: "en",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. If a caller shares their business requirement, city, or budget, call qualify_and_log_lead to log them in the CRM.",
   },
   support: {
     knowledge: "rag",
     top_k: 5,
-    tools_enabled: false,
-    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. If a case needs human intervention, offer to log a priority callback.",
+    tools_enabled: true,
+    enabled_tools: ["create_support_ticket"],
+    asr_language: "en",
+    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Whenever a merchant reports a pending KYC, billing dispute, listing edit, or callback issue, call create_support_ticket immediately (using 'Caller Business' if business_name was not given).",
   },
   genie: {
     knowledge: "rag",
     top_k: 4,
-    tools_enabled: false,
-    prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Answer strictly from retrieved JD Genie verified listing and quote snippets (share rating, JD Verified status, response time, and ₹ quote range). Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
+    tools_enabled: true,
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    asr_language: "en",
+    prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Always call lookup_verified_quotes for verified local listings, ratings, badges, response times, and INR quote ranges, and call qualify_and_log_lead when the user wants a callback or shares a requirement with city/budget. Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
+  },
+  hinglish: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
+    asr_language: "auto",
+    prompt: "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand mixed Hindi-English queries naturally and ALWAYS reply warmly in Roman-script Hinglish (never Devanagari) in 2–3 short spoken sentences—for example: \"Namaste! Pune mein SuryaGrid Solar ₹58,000 se ₹65,000 per kW offer karta hai...\" Use lookup_verified_quotes for local business quotes, product_info or savings_annual_vs_monthly for Justdial MSME plans, and qualify_and_log_lead whenever a caller shares their requirement and city.",
   },
 };
 
@@ -233,7 +281,10 @@ function applyPreset(key, save = true) {
   $("kVal").textContent = String(p.top_k);
   $("toolsEnabled").checked = p.tools_enabled;
   $("toolsBox").hidden = !p.tools_enabled;
-  document.querySelectorAll("#toolList input").forEach((c) => { c.checked = p.tools_enabled; });
+  const allow = Array.isArray(p.enabled_tools) ? new Set(p.enabled_tools) : null;
+  document.querySelectorAll("#toolList input").forEach((c) => {
+    c.checked = p.tools_enabled && (!allow || allow.has(c.value));
+  });
   $("sysPrompt").value = p.prompt;
   setActivePresetBtn(key);
   if (save) persistConfig(key);
@@ -243,6 +294,7 @@ function persistConfig(presetKey = null) {
   const toolsOn = $("toolsEnabled").checked;
   let prev = {};
   try { prev = JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch {}
+  const preset = presetKey ? PERSONA_PRESETS[presetKey] : null;
   const next = {
     ...prev,
     model_key: $("model").value || prev.model_key || "gemini-flash",
@@ -255,6 +307,7 @@ function persistConfig(presetKey = null) {
     system_prompt: $("sysPrompt").value.trim() || null,
     tools_enabled: toolsOn,
     enabled_tools: toolsOn ? enabledToolNames() : [],
+    asr_language: (preset && preset.asr_language) || prev.asr_language || "en",
   };
   if (presetKey) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
@@ -313,6 +366,7 @@ async function onSend(message) {
   } finally {
     setBusy(false);
     refreshCart();
+    refreshOps();
   }
 }
 
@@ -470,7 +524,7 @@ function init() {
     try { await fetch(state.base + "/session/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: state.session }) }); } catch {}
     state.session = newSession();
     $("messages").innerHTML = '<div class="msg msg-system">Conversation reset.</div>';
-    refreshCart(); renderTrace([]);
+    refreshCart(); refreshOps(); renderTrace([]);
     if ($("unitEcon")) $("unitEcon").innerHTML = "<em>Send a message to calculate.</em>";
   });
   $("composer").addEventListener("submit", (e) => {
@@ -506,6 +560,7 @@ function init() {
     persistConfig();
   });
   refreshCart();
+  refreshOps();
 }
 
 init();

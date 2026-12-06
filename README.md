@@ -19,12 +19,12 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
    - Reskinned Justdial Business & Voice AI Hub (`index.html`, `products.html`, `product.html`, `pricing.html`, `support.html`, `about.html`) driven by `data/catalog.json` (18 Justdial MSME & Voice AI packages across 5 categories, in INR `₹`).
    - Embedded **"Ask Justdial Voice AI"** widget (`assets/widget.js`) supporting text + live mic VAD endpointing, barge-in interruption, starter prompts, and real-time sync with the site's shopping cart (`assets/cart.js`).
 2. **Voice LLM PM Workbench (playground/, symlinked at justdial-voice-hub/playground):**
-   - **Playground (playground.html):** Batch vs. Streaming comparison, 3 one-click Justdial Persona Presets (*MSME Growth & Smart Assist*, *Support Phase 3 & KYC*, *JD Genie Quote Concierge*), RAG vs. RAG-less vs. None toggle, top-k & rerank controls, tool toggles, context/token inspector, and per-stage latency bars.
+   - **Playground (playground.html):** Batch vs. Streaming comparison, 4 one-click Justdial Persona Presets (*MSME Growth & Smart Assist*, *Support Phase 3 & KYC*, *JD Genie Quote Concierge*, *Hinglish Tier II/III Voice*), RAG vs. RAG-less vs. None toggle, top-k & rerank controls, tool toggles, context/token inspector, ₹ unit-economics telemetry, live Leads & Tickets CRM/Support panel, and per-stage latency bars.
    - **Live Voice (voice.html):** Turn-based mic → VAD → ASR → LLM → TTS → Web Audio loop with echo-aware barge-in and per-stage Time-to-First-Audio (TTFA) pie chart.
    - **RAG Explorer (rag.html):** Interactive 2D PCA + KMeans cluster scatter plot over `215` indexed chunks with live query projection and retrieved-chunk connectors.
 3. **FastAPI Backend (backend/):**
    - **LLM Orchestrator (app/llm/):** Supports Gemini (`gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) with verbatim + summarized conversation memory and native tool calling.
-   - **Tool Registry (app/tools/):** 11 deterministic cart, pricing, annual savings, sorting, and product-resolution tools in `₹` (`JD-` order IDs).
+   - **Tool Registry (app/tools/):** 14 deterministic tools across cart, pricing, annual savings, sorting, product resolution, verified JD Genie quote lookup, lead qualification, and support ticketing in `₹` (`JD-` / `JD-LD-` / `JD-TKT-` IDs).
    - **RAG Pipeline (app/rag/):** Prebuilt FAISS `IndexFlatIP` over `215` chunks (`3072`-d `gemini-embedding-2` by default, with `light` OpenAI and `rich` local MiniLM profiles also supported) + LLM/cross-encoder reranking.
    - **Speech (app/asr/, app/tts/):** Swappable ASR & TTS across ElevenLabs (`scribe_v1` / `eleven_flash_v2_5`, default), Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash-tts`), OpenAI, and browser Web Speech API.
 

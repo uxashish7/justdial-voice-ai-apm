@@ -99,7 +99,7 @@ small.hint { margin: 0; }
 }
 .econ-row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 .econ-row span { color: var(--muted); }
-.econ-row b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.econ-row b { color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; flex-shrink: 0; }
 .econ-save { color: var(--ok) !important; font-weight: 600; }
 .econ-note { color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); padding-top: 4px; margin-top: 2px; }
 
@@ -114,6 +114,13 @@ small.hint { margin: 0; }
 .cart-view { font-size: 12px; }
 .cart-view .cline { display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .cart-view .ctotal { display: flex; justify-content: space-between; padding-top: 6px; font-weight: 700; }
+.ops-view { font-size: 12px; display: flex; flex-direction: column; gap: 5px; }
+.ops-item { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.ops-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 2px; }
+.ops-id { color: var(--brand); font-family: ui-monospace, monospace; font-weight: 600; }
+.ops-tag { font-size: 10.5px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.ops-tag-high { color: var(--ok); border-color: var(--ok); }
+.ops-sub { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
 .tool-trace { font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 .tool-trace .tc { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .tool-trace .tc b { color: var(--brand); font-family: ui-monospace, monospace; }

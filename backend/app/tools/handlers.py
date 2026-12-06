@@ -1,10 +1,17 @@
-"""The 11 tool handlers. Each takes (session_id, **args) and returns a JSON-safe
-dict. Pricing is computed from catalog tiers; cart math never mutates in place.
+"""The 14 tool handlers. Each takes (session_id, **args) and returns a JSON-safe
+dict. Pricing is computed from catalog tiers; cart/ops state never mutates in place.
 """
 from __future__ import annotations
 
+import json
+import re
+import uuid
+from functools import lru_cache
+
+from app import config
 from app.tools import cart_store as cart
 from app.tools import catalog_data as cat
+from app.tools import jd_ops_store as ops
 
 ANNUAL_DISCOUNT_LABEL = "Annual plans receive a 20 percent discount."
 
@@ -162,3 +169,165 @@ def _order_id(session_id: str, n: int) -> str:
         h, r = divmod(h, 36)
         base36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[r] + base36
     return "JD-" + (base36 or "0").rjust(6, "0")[:6]
+
+
+def _ops_id(prefix: str) -> str:
+    return f"{prefix}{uuid.uuid4().hex[:6].upper()}"
+
+
+_ISSUE_TYPES = ("kyc_onboarding", "billing_dispute", "listing_edit", "technical", "general")
+
+
+@lru_cache(maxsize=1)
+def _genie_listings() -> list[dict]:
+    path = config.DATA_DIR / "jd_genie_listings.json"
+    with path.open(encoding="utf-8") as fh:
+        return list(json.load(fh).get("listings", []))
+
+
+def _quote_range(it: dict) -> str:
+    lo, hi, unit = it["quote_min_inr"], it["quote_max_inr"], it["quote_unit"]
+    if lo == hi:
+        return f"{_money(lo)} {unit}"
+    return f"{_money(lo)} – {_money(hi)} {unit}"
+
+
+# ---- 12. qualify and log lead ----
+def qualify_and_log_lead(
+    session_id: str,
+    caller_name: str,
+    category: str,
+    city_pincode: str,
+    requirement: str,
+    budget_inr: float | None = None,
+    urgency: str = "normal",
+) -> dict:
+    budget_val = float(budget_inr) if budget_inr not in (None, "") else None
+    urg = str(urgency or "normal").strip().lower()
+    if urg not in ("normal", "high", "urgent", "immediate"):
+        urg = "normal"
+    intent_score = "High" if (urg in ("urgent", "high", "immediate") or budget_val is not None) else "Medium"
+    lead = {
+        "lead_id": _ops_id("JD-LD-"),
+        "caller_name": str(caller_name).strip(),
+        "category": str(category).strip(),
+        "city_pincode": str(city_pincode).strip(),
+        "requirement": str(requirement).strip(),
+        "budget_inr": budget_val,
+        "urgency": urg,
+        "intent_score": intent_score,
+    }
+    ops.add_lead(session_id, lead)
+    budget_txt = f" with budget {_money(budget_val)}" if budget_val is not None else ""
+    return {
+        **lead,
+        "message": (
+            f"Lead {lead['lead_id']} logged ({intent_score} intent) for {lead['caller_name']} — "
+            f"{lead['category']} in {lead['city_pincode']}{budget_txt}."
+        ),
+    }
+
+
+# ---- 13. create support ticket ----
+def create_support_ticket(
+    session_id: str,
+    business_name: str,
+    issue_type: str,
+    summary: str,
+    kyc_doc_type: str | None = None,
+    callback_needed: bool = True,
+) -> dict:
+    issue = str(issue_type or "general").strip().lower()
+    if issue not in _ISSUE_TYPES:
+        issue = "general"
+    policy_note = (
+        "Reviewed under Justdial's 7-day prepaid billing dispute policy."
+        if issue == "billing_dispute"
+        else None
+    )
+    ticket = {
+        "ticket_id": _ops_id("JD-TKT-"),
+        "business_name": str(business_name).strip(),
+        "issue_type": issue,
+        "summary": str(summary).strip(),
+        "kyc_doc_type": str(kyc_doc_type).strip() if kyc_doc_type else None,
+        "callback_needed": bool(callback_needed),
+        "policy_note": policy_note,
+    }
+    ops.add_ticket(session_id, ticket)
+    cb_txt = " A priority human callback is scheduled." if ticket["callback_needed"] else ""
+    pol_txt = f" {policy_note}" if policy_note else ""
+    return {
+        **ticket,
+        "message": (
+            f"Support ticket {ticket['ticket_id']} created for {ticket['business_name']} "
+            f"({issue}).{cb_txt}{pol_txt}"
+        ),
+    }
+
+
+# ---- 14. lookup verified JD Genie quotes ----
+def lookup_verified_quotes(
+    category: str | None = None,
+    city: str | None = None,
+    max_price_inr: float | None = None,
+    trust_only: bool = False,
+    sort_by: str = "rating",
+) -> dict:
+    items = _genie_listings()
+    if category:
+        cq = str(category).strip().lower()
+        tokens = [t for t in re.split(r"[^a-z0-9]+", cq) if len(t) >= 2]
+        filtered = []
+        for it in items:
+            hay = " ".join([it["category"], it["category_label"], it["name"], it["notes"]]).lower()
+            if cq in hay or (tokens and all(tok in hay for tok in tokens)):
+                filtered.append(it)
+        items = filtered
+    if city:
+        city_q = str(city).strip().lower()
+        city_tokens = [t for t in re.split(r"[^a-z0-9]+", city_q) if len(t) >= 3]
+        items = [
+            it for it in items
+            if city_q in it["city"].lower()
+            or city_q in it["area"].lower()
+            or (city_tokens and any(tok in it["city"].lower() or tok in it["area"].lower() for tok in city_tokens))
+        ]
+    if max_price_inr not in (None, ""):
+        cap = float(max_price_inr)
+        items = [it for it in items if float(it["quote_min_inr"]) <= cap]
+    if bool(trust_only):
+        items = [it for it in items if "jd trust" in it["badge"].lower()]
+
+    if str(sort_by or "rating").strip().lower().startswith("price"):
+        items = sorted(items, key=lambda it: (it["quote_min_inr"], -it["rating"]))
+    else:
+        items = sorted(items, key=lambda it: (-it["rating"], it["quote_min_inr"]))
+
+    out = [
+        {
+            "id": it["id"],
+            "name": it["name"],
+            "category": it["category"],
+            "city": it["city"],
+            "area": it["area"],
+            "badge": it["badge"],
+            "rating": it["rating"],
+            "reviews_count": it["reviews_count"],
+            "response_mins": it["response_mins"],
+            "ayushman_empaneled": it["ayushman_empaneled"],
+            "quote_min_inr": it["quote_min_inr"],
+            "quote_max_inr": it["quote_max_inr"],
+            "quote_unit": it["quote_unit"],
+            "quote_range": _quote_range(it),
+            "notes": it["notes"],
+        }
+        for it in items
+    ]
+    if not out:
+        return {"count": 0, "listings": [], "message": "No verified JD Genie listings matched those filters."}
+    summary = "; ".join(
+        f"{r['name']} ({r['area']}, {r['badge']}, {r['rating']}/5, ~{r['response_mins']} mins, {r['quote_range']})"
+        for r in out[:3]
+    )
+    return {"count": len(out), "listings": out, "message": f"Found {len(out)} verified listing(s): {summary}."}
