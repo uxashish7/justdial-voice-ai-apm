@@ -10,3 +10,4 @@ tiktoken==0.13.0
 # sentence-transformers
 python-multipart==0.0.20
 imageio-ffmpeg==0.6.0
+websockets>=13,<16

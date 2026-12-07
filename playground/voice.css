@@ -41,3 +41,5 @@
 .pie-legend .pl span:last-child { margin-left: auto; color: var(--muted); }
 .presets-bar { margin-bottom: 4px; }
 .presets-bar .preset-btn small { text-align: right; flex-shrink: 0; }
+.field.is-disabled, .hint.is-disabled { opacity: .42; pointer-events: none; }
+#engine button { font-size: 12px; line-height: 1.25; }

@@ -12,7 +12,7 @@ import json
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
@@ -26,6 +26,7 @@ from app.llm.orchestrator import (
 )
 from app.tools import cart_store, jd_ops_store
 from app.tools import registry as tools_registry
+from app.live.gemini_live import GeminiLiveRelay
 from app.tts import service as tts_service
 
 @asynccontextmanager
@@ -290,6 +291,14 @@ def tts(body: TTSBody, request: Request):
         headers={"X-TTS-Ms": str(out["tts_ms"]), "X-TTS-Voice": out["voice"],
                  "Access-Control-Expose-Headers": "X-TTS-Ms, X-TTS-Voice"},
     )
+
+
+@app.websocket("/ws/live")
+async def ws_live(websocket: WebSocket):
+    try:
+        await GeminiLiveRelay(websocket).run()
+    except WebSocketDisconnect:
+        pass
 
 
 @app.post("/inspect")

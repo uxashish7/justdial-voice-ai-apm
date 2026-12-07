@@ -26,6 +26,15 @@
     <aside class="panel controls">
       <h2>Voice pipeline</h2>
 
+      <label class="field">
+        <span>Engine</span>
+        <div class="seg" id="engine">
+          <button type="button" data-v="cascaded" class="active">Cascaded (ASR &#8594; LLM &#8594; TTS)</button>
+          <button type="button" data-v="live">Speech-to-Speech (Gemini Live)</button>
+        </div>
+        <small class="hint" id="engineHint">Cascaded: ASR &#8594; RAG &#8594; LLM &#8594; TTS. Live: native Gemini audio-in/out.</small>
+      </label>
+
       <div class="field">
         <span>Justdial Persona Presets</span>
         <div id="presetsBar" class="presets-bar">
@@ -36,10 +45,10 @@
         </div>
       </div>
 
-      <label class="field"><span>ASR (speech-to-text)</span><select id="asr"></select></label>
-      <p class="hint" id="asrHint"></p>
+      <label class="field cascaded-only"><span>ASR (speech-to-text)</span><select id="asr"></select></label>
+      <p class="hint cascaded-only" id="asrHint"></p>
 
-      <label class="field"><span>Recognition language</span>
+      <label class="field cascaded-only"><span>Recognition language</span>
         <select id="asrLang">
           <option value="en" selected>English</option>
           <option value="auto">Auto-detect</option>
@@ -60,10 +69,10 @@
         <small class="hint">Pin a language so speech is not misdetected. Auto = provider guesses.</small>
       </label>
 
-      <label class="field"><span>TTS (text-to-speech)</span><select id="tts"></select></label>
+      <label class="field cascaded-only"><span>TTS (text-to-speech)</span><select id="tts"></select></label>
       <label class="field"><span>Voice</span><select id="voice"></select></label>
 
-      <label class="field">
+      <label class="field cascaded-only">
         <span>Endpoint silence: <b id="epVal">450</b> ms</span>
         <input type="range" id="endpoint" min="200" max="1500" step="50" value="450" />
         <small class="hint">How long a pause ends your turn (server ASR modes).</small>
@@ -75,7 +84,7 @@
         <small class="hint">Audio buffered before playback. More = smoother, higher latency.</small>
       </label>
 
-      <label class="field">
+      <label class="field cascaded-only">
         <span>Pipeline mode</span>
         <div class="seg" id="mode">
           <button data-v="batch" class="active">Batch</button>
@@ -84,7 +93,7 @@
         <small class="hint">Streaming speaks sentence-by-sentence as the LLM writes, lowering time-to-first-audio.</small>
       </label>
 
-      <label class="field">
+      <label class="field cascaded-only">
         <span>Barge-in (interrupt)</span>
         <select id="barge">
           <option value="off">Off (no interrupt)</option>
@@ -96,7 +105,7 @@
       </label>
 
       <hr class="sep" />
-      <label class="field"><span>Model</span><select id="model"></select></label>
+      <label class="field cascaded-only"><span>Model</span><select id="model"></select></label>
       <label class="field"><span>Knowledge</span>
         <div class="seg" id="knowledge">
           <button data-v="ragless">RAGless</button>
@@ -140,6 +149,7 @@
         <tbody>
           <tr><td>Batch</td><td id="ttfaBatch">-</td></tr>
           <tr><td>Streaming</td><td id="ttfaStream">-</td></tr>
+          <tr><td>Speech-to-Speech (Live)</td><td id="ttfaLive">-</td></tr>
         </tbody>
       </table>
 

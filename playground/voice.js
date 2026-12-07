@@ -15,12 +15,18 @@ const PIE = {
   tool_ms: ["Tools", "#2ea043"], tts_ms: ["TTS", "#d29922"], buffer_ms: ["Buffer", "#e06aa8"],
   other_ms: ["Other/net", "#8b93a7"],
 };
+const LIVE_PIE = {
+  ws_ms: ["WS/Model", "#3fb0c9"], tool_ms: ["Tools", "#2ea043"], buffer_ms: ["Buffer", "#e06aa8"],
+};
+const LIVE_VOICES = ["Aoede", "Kore", "Puck", "Charon", "Fenrir"];
+const LIVE_MODEL = "models/gemini-3.8-live";
 
 const state = {
   session: "voice-" + Math.random().toString(36).slice(2),
   on: false, phase: "idle",     // idle|listening|recording|thinking|speaking
+  engine: "cascaded",           // cascaded | live
   keys: loadKeys(),
-  stream: null, ac: null, analyser: null, buf: null,
+  stream: null, ac: null, micSrc: null, analyser: null, buf: null,
   recorder: null, chunks: [], lastVoice: 0, speechStart: 0, noiseFloor: 0.01,
   rec: null,                    // SpeechRecognition (browser ASR)
   speechEndTs: 0,
@@ -28,6 +34,11 @@ const state = {
   ttsAnalyser: null, ttsBuf: null, queue: [], source: null, playing: false,
   cancelled: false, streamingTts: false, mode: "batch",
   playStartTs: 0, echoGain: 0.4, bargeFrames: 0, turnStart: 0, firstAudioAt: 0,
+  // Gemini Live (Speech-to-Speech) state
+  liveWs: null, workletReady: false, liveWorklet: null, liveProc: null, liveGain: null,
+  liveSources: [], liveNextTime: 0, lastLocalVoiceTs: 0, liveFirstAudioAt: 0,
+  liveFirstPlayDelayMs: 0, liveTurnTools: [], liveTurnToolMs: 0,
+  liveUserBubble: null, liveAgentBubble: null,
 };
 
 // Barge-in: a double-talk detector. We play TTS through Web Audio so we can
@@ -82,24 +93,25 @@ function addMetaLine(text) {
 }
 
 // ---- latency pie ----
-function renderPie(lat) {
+function renderPie(lat, isLive = false) {
+  const spec = isLive ? LIVE_PIE : PIE;
   const ctx = $("pie").getContext("2d");
   const W = $("pie").width, cx = W / 2, cy = W / 2, r = W / 2 - 6;
   ctx.clearRect(0, 0, W, W);
-  const entries = Object.keys(PIE).map((k) => [k, lat[k] || 0]);
+  const entries = Object.keys(spec).map((k) => [k, lat[k] || 0]);
   const total = entries.reduce((s, [, v]) => s + v, 0) || 1;
   let a = -Math.PI / 2;
   for (const [k, v] of entries) {
     if (v <= 0) continue;
     const slice = (v / total) * Math.PI * 2;
     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a, a + slice);
-    ctx.closePath(); ctx.fillStyle = PIE[k][1]; ctx.fill();
+    ctx.closePath(); ctx.fillStyle = spec[k][1]; ctx.fill();
     a += slice;
   }
   ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = "#161b22"; ctx.fill();
   $("latTotal").textContent = Math.round(total);
   $("pieLegend").innerHTML = entries.map(([k, v]) =>
-    `<div class="pl"><span class="dot" style="background:${PIE[k][1]}"></span><span>${PIE[k][0]}</span><span>${Math.round(v)}ms (${Math.round(v / total * 100)}%)</span></div>`
+    `<div class="pl"><span class="dot" style="background:${spec[k][1]}"></span><span>${spec[k][0]}</span><span>${Math.round(v)}ms (${Math.round(v / total * 100)}%)</span></div>`
   ).join("");
 }
 
@@ -110,11 +122,11 @@ async function ensureMic() {
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   state.ac = new (window.AudioContext || window.webkitAudioContext)();
-  const src = state.ac.createMediaStreamSource(state.stream);
+  state.micSrc = state.ac.createMediaStreamSource(state.stream);
   state.analyser = state.ac.createAnalyser();
   state.analyser.fftSize = 1024;
   state.buf = new Float32Array(state.analyser.fftSize);
-  src.connect(state.analyser);
+  state.micSrc.connect(state.analyser);
   // analyser on the TTS output path so we know what we're playing (echo reference)
   state.ttsAnalyser = state.ac.createAnalyser();
   state.ttsAnalyser.fftSize = 1024;
@@ -503,8 +515,321 @@ function resumeListening() {
   if ($("asr").value === "browser") startBrowserASR();
 }
 
+// ---- Speech-to-Speech (Gemini Live API over /ws/live) ----
+const WORKLET_CODE = `
+class Pcm16Worklet extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._acc = [];
+    this._prev = 0;
+    this._phase = 0;
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch || !ch.length) return true;
+    const ratio = sampleRate / 16000;
+    let sumSq = 0;
+    for (let i = 0; i < ch.length; i++) sumSq += ch[i] * ch[i];
+    const rms = Math.sqrt(sumSq / ch.length);
+    let pos = this._phase;
+    while (pos < ch.length) {
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = idx < 0 ? this._prev : ch[idx];
+      const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
+      const v = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+      this._acc.push(v < 0 ? v * 0x8000 : v * 0x7fff);
+      pos += ratio;
+    }
+    this._phase = pos - ch.length;
+    this._prev = ch[ch.length - 1];
+    if (this._acc.length >= 960) {
+      const pcm = new Int16Array(this._acc);
+      this._acc = [];
+      this.port.postMessage({ pcm: pcm.buffer, rms }, [pcm.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor("pcm16-worklet", Pcm16Worklet);
+`;
+
+function downsampleTo16k(float32, inRate) {
+  const ratio = inRate / 16000;
+  const outLen = Math.max(1, Math.floor(float32.length / ratio));
+  const out = new Int16Array(outLen);
+  let sumSq = 0;
+  for (let i = 0; i < float32.length; i++) sumSq += float32[i] * float32[i];
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = float32[idx] || 0;
+    const s1 = float32[Math.min(idx + 1, float32.length - 1)] || s0;
+    const v = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return { pcm: out, rms: Math.sqrt(sumSq / float32.length) };
+}
+
+function stopLiveAudio() {
+  for (const s of state.liveSources) {
+    try { s.onended = null; s.stop(); } catch {}
+  }
+  state.liveSources = [];
+  state.liveNextTime = 0;
+  state.playing = false;
+}
+
+function playLivePcm24k(b64) {
+  const bin = atob(b64);
+  const len = bin.length - (bin.length % 2);
+  if (len <= 0) return;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+  const i16 = new Int16Array(bytes.buffer);
+  const f32 = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
+
+  const buf = state.ac.createBuffer(1, f32.length, 24000);
+  buf.getChannelData(0).set(f32);
+  const src = state.ac.createBufferSource();
+  src.buffer = buf;
+  src.connect(state.ttsAnalyser);
+
+  const leadSec = Math.max(0.02, Number($("buffer").value || 0) / 1000);
+  const now = state.ac.currentTime;
+  const startAt = state.liveNextTime > now ? state.liveNextTime : now + leadSec;
+  if (!state.liveFirstAudioAt) {
+    state.liveFirstAudioAt = performance.now();
+    state.liveFirstPlayDelayMs = Math.max(0, Math.round((startAt - now) * 1000));
+  }
+  state.liveNextTime = startAt + buf.duration;
+  state.liveSources.push(src);
+  state.playing = true;
+  setPhase("speaking", "speaking (live — interrupt anytime)");
+  src.onended = () => {
+    state.liveSources = state.liveSources.filter((x) => x !== src);
+    if (!state.liveSources.length && state.on && state.phase === "speaking") {
+      state.playing = false;
+      setPhase("listening", "listening (live)...");
+    }
+  };
+  src.start(startAt);
+}
+
+async function attachLiveMicCapture(ws) {
+  const onFrame = (pcmBuf, lvl) => {
+    if (!state.on || !ws || ws.readyState !== WebSocket.OPEN) return;
+    $("levelBar").style.width = Math.min(100, lvl * 600) + "%";
+    if (lvl > speechThreshold()) state.lastLocalVoiceTs = performance.now();
+    ws.send(pcmBuf);
+  };
+
+  if (state.ac.audioWorklet) {
+    try {
+      if (!state.workletReady) {
+        const blob = new Blob([WORKLET_CODE], { type: "application/javascript" });
+        const url = URL.createObjectURL(blob);
+        try { await state.ac.audioWorklet.addModule(url); }
+        finally { URL.revokeObjectURL(url); }
+        state.workletReady = true;
+      }
+      const node = new AudioWorkletNode(state.ac, "pcm16-worklet");
+      node.port.onmessage = (e) => onFrame(e.data.pcm, e.data.rms);
+      state.liveGain = state.ac.createGain();
+      state.liveGain.gain.value = 0;
+      state.micSrc.connect(node);
+      node.connect(state.liveGain);
+      state.liveGain.connect(state.ac.destination);
+      state.liveWorklet = node;
+      return;
+    } catch {}
+  }
+
+  // Fallback for browsers without AudioWorklet
+  const proc = state.ac.createScriptProcessor(2048, 1, 1);
+  proc.onaudioprocess = (ev) => {
+    const ch = ev.inputBuffer.getChannelData(0);
+    const { pcm, rms: lvl } = downsampleTo16k(ch, state.ac.sampleRate);
+    onFrame(pcm.buffer, lvl);
+  };
+  state.liveGain = state.ac.createGain();
+  state.liveGain.gain.value = 0;
+  state.micSrc.connect(proc);
+  proc.connect(state.liveGain);
+  state.liveGain.connect(state.ac.destination);
+  state.liveProc = proc;
+}
+
+function detachLiveMicCapture() {
+  for (const node of [state.liveWorklet, state.liveProc, state.liveGain]) {
+    if (node) { try { node.disconnect(); } catch {} }
+  }
+  state.liveWorklet = null;
+  state.liveProc = null;
+  state.liveGain = null;
+}
+
+function releaseMic() {
+  if (state.stream) {
+    try { state.stream.getTracks().forEach((t) => t.stop()); } catch {}
+    state.stream = null;
+  }
+  state.micSrc = null;
+  state.analyser = null;
+  state.buf = null;
+  state.ttsAnalyser = null;
+  state.ttsBuf = null;
+  state.workletReady = false;
+  if (state.ac) {
+    try { state.ac.close(); } catch {}
+    state.ac = null;
+  }
+}
+
+async function startLive() {
+  try { await ensureMic(); } catch { setPhase("idle", "mic permission denied"); return; }
+  if (state.ac.state === "suspended") await state.ac.resume();
+
+  state.on = true;
+  state.liveFirstAudioAt = 0;
+  state.liveFirstPlayDelayMs = 0;
+  state.lastLocalVoiceTs = 0;
+  state.liveTurnTools = [];
+  state.liveTurnToolMs = 0;
+  state.liveUserBubble = null;
+  state.liveAgentBubble = null;
+  setPhase("listening", "connecting Gemini Live...");
+
+  const saved = loadSavedCfg();
+  const know = document.querySelector("#knowledge .active")?.dataset.v || "rag";
+  const toolsOn = $("toolsEnabled").checked;
+  const enabled = toolsOn && Array.isArray(saved.enabled_tools) && saved.enabled_tools.length
+    ? saved.enabled_tools
+    : (toolsOn ? null : []);
+
+  const wsUrl = BASE.replace(/^http/i, "ws") + "/ws/live";
+  const ws = new WebSocket(wsUrl);
+  state.liveWs = ws;
+
+  ws.onopen = () => {
+    ws.send(JSON.stringify({
+      type: "start",
+      session_id: state.session,
+      gemini_key: state.keys.gemini || "",
+      openai_key: state.keys.openai || "",
+      model: LIVE_MODEL,
+      system_prompt: saved.system_prompt || null,
+      knowledge: know,
+      top_k: saved.top_k || 4,
+      rerank: !!saved.rerank,
+      tools_enabled: toolsOn,
+      enabled_tools: enabled,
+      voice: $("voice").value || "Aoede",
+    }));
+  };
+
+  ws.onmessage = async (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.type === "ready") {
+      await attachLiveMicCapture(ws);
+      setPhase("listening", "listening (live)...");
+    } else if (msg.type === "input_transcript") {
+      if (!state.lastLocalVoiceTs) state.lastLocalVoiceTs = performance.now();
+      if (!state.liveUserBubble) state.liveUserBubble = addMsg("user", "");
+      state.liveUserBubble.textContent += msg.text;
+      $("transcript").scrollTop = $("transcript").scrollHeight;
+      if (msg.finished) {
+        state.lastLocalVoiceTs = performance.now();
+        state.liveUserBubble = null;
+      }
+    } else if (msg.type === "output_transcript") {
+      state.liveUserBubble = null;
+      if (!state.liveAgentBubble) state.liveAgentBubble = addMsg("assistant", "");
+      state.liveAgentBubble.textContent += msg.text;
+      $("transcript").scrollTop = $("transcript").scrollHeight;
+    } else if (msg.type === "audio") {
+      state.liveUserBubble = null;
+      playLivePcm24k(msg.data);
+    } else if (msg.type === "interrupted") {
+      stopLiveAudio();
+      if (state.liveAgentBubble) state.liveAgentBubble.classList.add("cancelled");
+      state.liveAgentBubble = null;
+      state.liveUserBubble = null;
+      state.liveFirstAudioAt = 0;
+      state.liveFirstPlayDelayMs = 0;
+      state.lastLocalVoiceTs = 0;
+      state.liveTurnTools = [];
+      state.liveTurnToolMs = 0;
+      addMetaLine("- barge-in (live): interrupted -");
+      if (state.on) setPhase("listening", "listening (live)...");
+    } else if (msg.type === "tool_calls") {
+      const calls = msg.calls || [];
+      state.liveTurnTools.push(...calls);
+      state.liveTurnToolMs += calls.reduce((s, c) => s + (c.ms || 0), 0);
+      refreshVoiceCartAndOps();
+    } else if (msg.type === "turn_complete") {
+      const bufMs = state.liveFirstPlayDelayMs || Number($("buffer").value || 0);
+      const toolMs = Math.round(state.liveTurnToolMs || 0);
+      const rawSpan = state.liveFirstAudioAt && state.lastLocalVoiceTs
+        ? Math.max(0, Math.round(state.liveFirstAudioAt - state.lastLocalVoiceTs))
+        : 0;
+      const wsMs = Math.max(0, rawSpan - toolMs);
+      const ttfa = wsMs + toolMs + bufMs;
+      $("ttfaLive").textContent = ttfa + "ms";
+      renderPie({ ws_ms: wsMs, tool_ms: toolMs, buffer_ms: bufMs }, true);
+      const toolsPart = toolMs > 0 ? ` + Tools ${toolMs}` : "";
+      const toolsTag = state.liveTurnTools.length
+        ? ` [tools: ${state.liveTurnTools.map((c) => c.name).join(", ")}]`
+        : "";
+      addMetaLine(`[live] TTFA ${ttfa}ms = WS/Model ${wsMs}${toolsPart} + buffer ${bufMs}${toolsTag}`);
+      refreshVoiceCartAndOps();
+      state.liveFirstAudioAt = 0;
+      state.liveFirstPlayDelayMs = 0;
+      state.lastLocalVoiceTs = 0;
+      state.liveTurnTools = [];
+      state.liveTurnToolMs = 0;
+      state.liveAgentBubble = null;
+      state.liveUserBubble = null;
+    } else if (msg.type === "error") {
+      addMetaLine("[live error] " + msg.error);
+      stopLive("live error: " + msg.error);
+    }
+  };
+
+  ws.onerror = () => {
+    if (state.on) stopLive("live websocket error");
+  };
+  ws.onclose = (ev) => {
+    if (state.on && state.liveWs === ws) {
+      const detail = ev && ev.reason ? `: ${ev.reason}` : (ev && ev.code && ev.code !== 1000 ? ` (code ${ev.code})` : "");
+      stopLive("live disconnected" + detail);
+    }
+  };
+}
+
+function stopLive(reason = "stopped") {
+  state.on = false;
+  detachLiveMicCapture();
+  stopLiveAudio();
+  releaseMic();
+  $("levelBar").style.width = "0%";
+  if (state.liveWs) {
+    const ws = state.liveWs;
+    state.liveWs = null;
+    try {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "stop" }));
+      ws.close();
+    } catch {}
+  }
+  setPhase("idle", reason);
+}
+
 // ---- master toggle ----
 async function start() {
+  if (state.engine === "live") { await startLive(); return; }
   try { await ensureMic(); } catch (e) { setPhase("idle", "mic permission denied"); return; }
   if (state.ac.state === "suspended") await state.ac.resume();
   state.on = true;
@@ -515,6 +840,7 @@ async function start() {
   requestAnimationFrame(loop);
 }
 function stop() {
+  if (state.engine === "live" || state.liveWs) { stopLive("stopped"); return; }
   state.on = false;
   stopBrowserASR();
   stopPlayback();
@@ -562,10 +888,37 @@ async function loadVoices() {
   } catch {}
 }
 function syncVoices(preferredVoice) {
+  if (state.engine === "live") {
+    $("voice").innerHTML = LIVE_VOICES.map((v) => `<option value="${v}">${v}</option>`).join("");
+    const want = preferredVoice && LIVE_VOICES.includes(preferredVoice) ? preferredVoice : "Aoede";
+    $("voice").value = want;
+    return;
+  }
   const list = VOICES[$("tts").value] || [];
   $("voice").innerHTML = list.map((v) => `<option value="${v}">${v}</option>`).join("");
   const want = preferredVoice || ($("tts").value === "elevenlabs" ? "Sarah" : list[0]);
   if (want && list.includes(want)) $("voice").value = want;
+}
+function setEngine(eng, save = true) {
+  const nextEng = eng === "live" ? "live" : "cascaded";
+  if (state.on && state.engine !== nextEng) stop();
+  state.engine = nextEng;
+  const isLive = nextEng === "live";
+  document.querySelectorAll("#engine button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === nextEng)
+  );
+  document.querySelectorAll(".cascaded-only").forEach((el) => {
+    el.classList.toggle("is-disabled", isLive);
+    el.querySelectorAll("select, input, button").forEach((ctrl) => { ctrl.disabled = isLive; });
+  });
+  if ($("engineHint")) {
+    $("engineHint").textContent = isLive
+      ? "Live: Gemini 3.8 Live native audio-in/out with server VAD & tool calling."
+      : "Cascaded: ASR \u2192 RAG \u2192 LLM \u2192 TTS.";
+  }
+  const saved = loadSavedCfg();
+  syncVoices(isLive ? (saved.live_voice || "Aoede") : saved.voice);
+  if (save) persistConfig();
 }
 // Shared agent config consumed by the website widget (merges with playground's).
 const CFG_KEY = "jd_agent_config";
@@ -627,7 +980,7 @@ function applyPreset(key, save = true) {
   if (p.asr && [...$("asr").options].some((o) => o.value === p.asr)) {
     $("asr").value = p.asr;
     updateAsrHint();
-    if (state.on) { stopBrowserASR(); resumeListening(); }
+    if (state.on && state.engine === "cascaded") { stopBrowserASR(); resumeListening(); }
   }
   if (p.asr_language && [...$("asrLang").options].some((o) => o.value === p.asr_language)) {
     $("asrLang").value = p.asr_language;
@@ -636,15 +989,20 @@ function applyPreset(key, save = true) {
     $("tts").value = p.tts;
   }
   if (p.voice) {
-    syncVoices(p.voice);
+    if (state.engine === "cascaded") syncVoices(p.voice);
   } else if (prev.preset_id === "hinglish" && key !== "hinglish") {
-    syncVoices("Sarah");
+    if (state.engine === "cascaded") syncVoices("Sarah");
   }
   setActivePresetBtn(key);
   if (save) persistConfig(key);
+  if (state.on && state.engine === "live") {
+    stopLive("reconnecting with preset...");
+    startLive();
+  }
 }
 function applySavedControls() {
   const saved = loadSavedCfg();
+  if (saved.engine) setEngine(saved.engine, false);
   if (saved.knowledge) {
     document.querySelectorAll("#knowledge button").forEach((b) =>
       b.classList.toggle("active", b.dataset.v === saved.knowledge)
@@ -685,7 +1043,11 @@ function persistConfig(presetKey = null) {
     asr: (preset && preset.asr) || $("asr").value || prev.asr || "elevenlabs",
     asr_language: (preset && preset.asr_language) || $("asrLang").value || prev.asr_language || "en",
     tts: (preset && preset.tts) || $("tts").value || prev.tts || "elevenlabs",
-    voice: (preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Sarah" : ($("voice").value || prev.voice || "Sarah")),
+    voice: state.engine === "live"
+      ? (prev.voice || "Sarah")
+      : ((preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Sarah" : ($("voice").value || prev.voice || "Sarah"))),
+    engine: state.engine,
+    live_voice: state.engine === "live" ? ($("voice").value || prev.live_voice || "Aoede") : (prev.live_voice || "Aoede"),
     endpoint: Number($("endpoint").value), buffer: Number($("buffer").value),
     barge: $("barge").value,
   };
@@ -729,6 +1091,9 @@ function init() {
   $("asr").addEventListener("change", () => { updateAsrHint(); if (state.on) { stopBrowserASR(); resumeListening(); } });
   document.querySelectorAll("#knowledge button").forEach((b) =>
     b.addEventListener("click", () => { document.querySelectorAll("#knowledge button").forEach((x) => x.classList.remove("active")); b.classList.add("active"); }));
+  document.querySelectorAll("#engine button").forEach((b) =>
+    b.addEventListener("click", () => setEngine(b.dataset.v, true))
+  );
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
     b.addEventListener("click", () => applyPreset(b.dataset.preset, true))
   );
@@ -743,7 +1108,7 @@ function init() {
       applySavedControls();
       if (saved.asr && [...$("asr").options].some((o) => o.value === saved.asr)) $("asr").value = saved.asr;
       if (saved.tts && [...$("tts").options].some((o) => o.value === saved.tts)) $("tts").value = saved.tts;
-      syncVoices(saved.voice);
+      syncVoices(state.engine === "live" ? (saved.live_voice || "Aoede") : saved.voice);
     }
     updateAsrHint();
     persistConfig();
