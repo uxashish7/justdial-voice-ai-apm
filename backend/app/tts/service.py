@@ -161,12 +161,12 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     s = s.replace("₹", f" {currency} ")
     s = re.sub(r"\b(?:INR|Rs\.?)\b", currency, s, flags=re.IGNORECASE)
 
-    # Units for natural speech (slash, "per <unit>", and standalone bare units like "3 kW")
+    # Units for natural speech (slash, "per <unit>", "प्रति <unit>", and bare units like "3 kW")
     s = re.sub(r"\s*/\s*mo(?:nth)?\b", unit_mo, s, flags=re.IGNORECASE)
     s = re.sub(r"\s*/\s*(?:yr|year)\b", unit_yr, s, flags=re.IGNORECASE)
-    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+)kw\b", unit_kw, s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+|\s*(?<!\S)प्रति\s+)kw\b", unit_kw, s, flags=re.IGNORECASE)
     s = re.sub(r"(?:\b|(?<=\d))kw\b", f" {unit_kw_bare}", s, flags=re.IGNORECASE)
-    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+)km\b", unit_km, s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+|\s*(?<!\S)प्रति\s+)km\b", unit_km, s, flags=re.IGNORECASE)
     s = re.sub(r"(?:\b|(?<=\d))km\b", f" {unit_km_bare}", s, flags=re.IGNORECASE)
 
     if use_devanagari:

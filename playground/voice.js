@@ -1084,18 +1084,19 @@ function initSettings() {
 const CFG_V2_FLAG = "jd_cfg_v2_migrated";
 function migrateSavedCfg() {
   try {
-    if (localStorage.getItem(CFG_V2_FLAG)) return;
+    if (localStorage.getItem(CFG_V2_FLAG) === "2") return;
     const raw = localStorage.getItem(CFG_KEY);
     if (raw) {
       const cfg = JSON.parse(raw);
       if (cfg && typeof cfg === "object") {
         let changed = false;
-        if (cfg.endpoint === 600 || cfg.endpoint === 700) { cfg.endpoint = 450; changed = true; }
-        if (cfg.preset_id === "hinglish" && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
+        if (Number(cfg.endpoint) === 600 || Number(cfg.endpoint) === 700) { cfg.endpoint = 450; changed = true; }
+        const isHinglish = cfg.preset_id === "hinglish" || cfg.voice === "Monika (Indian)" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"));
+        if (isHinglish && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
         if (changed) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
       }
     }
-    localStorage.setItem(CFG_V2_FLAG, "1");
+    localStorage.setItem(CFG_V2_FLAG, "2");
   } catch {}
 }
 

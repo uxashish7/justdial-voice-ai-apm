@@ -18,6 +18,15 @@ class SpeechNormalizationTests(unittest.TestCase):
         self.assertNotIn("₹", out)
         self.assertNotIn("kW", out)
 
+    def test_hindi_prati_kw_sentence(self) -> None:
+        raw = "सूर्याग्रिड का दाम ₹58,000 से ₹65,000 प्रति kW है।"
+        out = tts_service.normalize_for_speech(raw)
+        self.assertEqual(out.count("रुपये"), 1)
+        self.assertEqual(
+            out,
+            "सूर्याग्रिड का दाम अट्ठावन हज़ार से पैंसठ हज़ार रुपये प्रति किलोवाट है।",
+        )
+
     def test_bare_kw_and_dash_range_hindi(self) -> None:
         raw = "3 kW rooftop package ₹1,85,000 – ₹2,15,000"
         out = tts_service.normalize_for_speech(raw, language="hi")
