@@ -232,7 +232,7 @@ class GeminiLiveRelay:
                 b64 = base64.b64encode(pcm).decode("ascii")
                 await gemini_ws.send(json.dumps({
                     "realtimeInput": {
-                        "mediaChunks": [{"mimeType": "audio/pcm;rate=16000", "data": b64}]
+                        "audio": {"mimeType": "audio/pcm;rate=16000", "data": b64}
                     }
                 }))
                 continue
@@ -247,10 +247,10 @@ class GeminiLiveRelay:
             if ev_type == "audio" and ev.get("data"):
                 await gemini_ws.send(json.dumps({
                     "realtimeInput": {
-                        "mediaChunks": [{
+                        "audio": {
                             "mimeType": ev.get("mime_type", "audio/pcm;rate=16000"),
                             "data": ev["data"],
-                        }]
+                        }
                     }
                 }))
             elif ev_type == "audio_end":
@@ -272,6 +272,7 @@ class GeminiLiveRelay:
         gemini_key: str,
         start_cfg: dict[str, Any],
     ) -> None:
+        awaiting_tool_audio = False
         async for raw in gemini_ws:
             try:
                 payload = json.loads(raw)
@@ -287,6 +288,7 @@ class GeminiLiveRelay:
             sc = payload.get("serverContent")
             if sc:
                 if sc.get("interrupted"):
+                    awaiting_tool_audio = False
                     await self.browser_ws.send_json({"type": "interrupted"})
                 in_tr = sc.get("inputTranscription")
                 if isinstance(in_tr, dict) and in_tr.get("text"):
@@ -297,6 +299,7 @@ class GeminiLiveRelay:
                     })
                 out_tr = sc.get("outputTranscription")
                 if isinstance(out_tr, dict) and out_tr.get("text"):
+                    awaiting_tool_audio = False
                     await self.browser_ws.send_json({
                         "type": "output_transcript",
                         "text": out_tr["text"],
@@ -306,21 +309,24 @@ class GeminiLiveRelay:
                 for part in mt.get("parts") or []:
                     inline = part.get("inlineData")
                     if inline and inline.get("data"):
+                        awaiting_tool_audio = False
                         await self.browser_ws.send_json({
                             "type": "audio",
                             "data": inline["data"],
                             "mime_type": inline.get("mimeType", "audio/pcm;rate=24000"),
                         })
                     elif part.get("text") and not part.get("thought"):
+                        awaiting_tool_audio = False
                         await self.browser_ws.send_json({
                             "type": "output_text",
                             "text": part["text"],
                         })
-                if sc.get("turnComplete"):
+                if sc.get("turnComplete") and not awaiting_tool_audio:
                     await self.browser_ws.send_json({"type": "turn_complete"})
 
             tc = payload.get("toolCall")
             if tc:
+                awaiting_tool_audio = True
                 fn_calls = tc.get("functionCalls") or []
                 fn_responses: list[dict[str, Any]] = []
                 ui_calls: list[dict[str, Any]] = []
@@ -342,4 +348,5 @@ class GeminiLiveRelay:
                 await self.browser_ws.send_json({"type": "tool_calls", "calls": ui_calls})
 
             if payload.get("toolCallCancellation"):
+                awaiting_tool_audio = False
                 await self.browser_ws.send_json({"type": "interrupted"})

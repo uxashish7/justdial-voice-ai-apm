@@ -21,3 +21,6 @@ dist/
 .DS_Store
 *.log
 *.swp
+
+# Eval raw dumps
+backend/evals/last_run.json

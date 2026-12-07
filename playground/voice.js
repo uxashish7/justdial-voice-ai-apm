@@ -622,7 +622,7 @@ async function attachLiveMicCapture(ws) {
   const onFrame = (pcmBuf, lvl) => {
     if (!state.on || !ws || ws.readyState !== WebSocket.OPEN) return;
     $("levelBar").style.width = Math.min(100, lvl * 600) + "%";
-    if (lvl > speechThreshold()) state.lastLocalVoiceTs = performance.now();
+    if (lvl > speechThreshold() && !state.liveFirstAudioAt) state.lastLocalVoiceTs = performance.now();
     ws.send(pcmBuf);
   };
 
@@ -742,7 +742,7 @@ async function startLive() {
       state.liveUserBubble.textContent += msg.text;
       $("transcript").scrollTop = $("transcript").scrollHeight;
       if (msg.finished) {
-        state.lastLocalVoiceTs = performance.now();
+        if (!state.lastLocalVoiceTs) state.lastLocalVoiceTs = performance.now();
         state.liveUserBubble = null;
       }
     } else if (msg.type === "output_transcript") {

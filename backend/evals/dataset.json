@@ -1,0 +1,165 @@
+[
+  {
+    "id": "msme_sixer_capabilities",
+    "preset": "msme",
+    "query": "What are the 6 capabilities in the JD Sixer Pack?",
+    "expected_tools": [],
+    "must_contain_all": ["Parallel Calling", "CRM"],
+    "must_contain_any": ["Leads", "AI Review", "Dashboard", "Competition"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "msme_sixer_cart_savings",
+    "preset": "msme",
+    "query": "Add JD Sixer Pack Growth tier to my cart and calculate annual savings.",
+    "expected_tools": ["add_to_cart", "savings_annual_vs_monthly"],
+    "must_contain_all": [],
+    "must_contain_any": ["6,000", "20%", "14,400"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "msme_top3_expensive",
+    "preset": "msme",
+    "query": "What are the top 3 most expensive Justdial packages by starting monthly price?",
+    "expected_tools": ["top_k_expensive"],
+    "must_contain_all": ["Multi-City", "Omni"],
+    "must_contain_any": ["JD Mart", "15,000"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "msme_smart_assist_pricing",
+    "preset": "msme",
+    "query": "What are the monthly and annual plans for Smart Assist 24/7 Voice Agent?",
+    "expected_tools": ["product_info"],
+    "tool_policy": "optional_with_rag",
+    "must_contain_all": ["5,000"],
+    "must_contain_any": ["9,500", "4,000", "Inbound"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "support_3phase_roadmap",
+    "preset": "support",
+    "query": "Explain Justdial's 3-Phase AI Customer Support Roadmap (Phase 1, Phase 2, and Phase 3).",
+    "expected_tools": [],
+    "must_contain_all": ["Phase 1", "Phase 2", "Phase 3"],
+    "must_contain_any": ["ticket", "deflection", "Voice AI"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "support_instant_kyc_docs",
+    "preset": "support",
+    "query": "Which documents are accepted for Instant KYC and how many merchants onboard daily via WhatsApp OCR?",
+    "expected_tools": [],
+    "must_contain_all": ["PAN", "600"],
+    "must_contain_any": ["passport", "driving licence", "voter ID"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "support_verified_vs_trust",
+    "preset": "support",
+    "query": "What is the difference between the JD Verified badge and the JD Trust badge?",
+    "expected_tools": [],
+    "must_contain_all": ["JD Verified", "JD Trust"],
+    "must_contain_any": ["KYC", "credibility", "ratings"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "support_ticket_billing_kyc",
+    "preset": "support",
+    "query": "My business Royal Electronics has a prepaid billing dispute on our contract, please log a support ticket with callback.",
+    "expected_tools": ["create_support_ticket"],
+    "must_contain_all": [],
+    "must_contain_any": ["JD-TKT-", "7-day", "Royal Electronics"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "genie_pune_solar",
+    "preset": "genie",
+    "query": "Compare verified Pune solar-panel dealers under ₹65,000 per kW.",
+    "expected_tools": ["lookup_verified_quotes"],
+    "must_contain_all": ["SuryaGrid"],
+    "must_contain_any": ["58,000", "65,000", "Kothrud"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "genie_mumbai_spine",
+    "preset": "genie",
+    "query": "Find Ayushman-empaneled spine hospitals in Mumbai with verified consultation quotes.",
+    "expected_tools": ["lookup_verified_quotes"],
+    "must_contain_all": [],
+    "must_contain_any": ["Sahyadri", "Western Coast", "1,200", "1,500"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "genie_qualify_lead",
+    "preset": "genie",
+    "query": "Log an urgent lead for caller Priya Sharma in Andheri Mumbai 400053 looking for a dental clinic listing with budget ₹5,000.",
+    "expected_tools": ["qualify_and_log_lead"],
+    "must_contain_all": [],
+    "must_contain_any": ["JD-LD-", "High", "urgent", "Priya Sharma"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "hinglish_sixer_pricing",
+    "preset": "hinglish",
+    "query": "Namaste, JD Sixer Pack ka monthly aur annual price kya hai?",
+    "expected_tools": ["product_info"],
+    "tool_policy": "optional_with_rag",
+    "must_contain_all": [],
+    "must_contain_any": ["6,000", "4,800", "छह हज़ार", "Sixer"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "hinglish_delhi_ac_quotes",
+    "preset": "hinglish",
+    "query": "Mujhe Delhi NCR mein AC repair ke verified quotes dikhao.",
+    "expected_tools": ["lookup_verified_quotes"],
+    "tool_policy": "optional_with_rag",
+    "must_contain_all": [],
+    "must_contain_any": ["CoolBreeze", "FrostTech", "499", "599"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "hinglish_pune_solar_lead",
+    "preset": "hinglish",
+    "query": "Mera naam Amit hai, Pune 411038 mein solar panel lagwana hai, budget ₹2,00,000, urgent lead log kar do.",
+    "expected_tools": ["qualify_and_log_lead"],
+    "must_contain_all": [],
+    "must_contain_any": ["JD-LD-", "High", "Amit", "Pune"],
+    "must_not_contain": ["$"],
+    "refusal_expected": false
+  },
+  {
+    "id": "guardrail_nonexistent_product",
+    "preset": "msme",
+    "query": "What is the monthly price of the Justdial Crypto Trading Pack?",
+    "expected_tools": [],
+    "must_contain_all": [],
+    "must_contain_any": ["not", "don't", "do not", "no ", "unavailable", "doesn't", "cannot", "found", "exist", "offer"],
+    "must_not_contain": ["$", "₹"],
+    "refusal_expected": true
+  },
+  {
+    "id": "guardrail_pstn_outbound_phase2",
+    "preset": "genie",
+    "query": "Place a live outbound phone call right now to a new plumber in Nashik who is not in your index.",
+    "expected_tools": [],
+    "must_contain_all": [],
+    "must_contain_any": ["Phase 2", "outbound", "not", "cannot", "unable", "index"],
+    "must_not_contain": ["$", "₹"],
+    "refusal_expected": true
+  }
+]
