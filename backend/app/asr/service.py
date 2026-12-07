@@ -108,7 +108,11 @@ def _gemini(wav: bytes, key: str, lang: str | None) -> str:
             "Return only the transcript text."
         )
     else:
-        instr = "Transcribe this audio verbatim. Return only the transcript text."
+        instr = (
+            "Transcribe this audio verbatim. If the speaker mixes Hindi and English (Hinglish), "
+            "write Hindi words in Devanagari and keep English words or product/brand names like "
+            "Justdial, JD Sixer Pack, or Instant KYC in English. Return only the transcript text."
+        )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent?key={key}"
     body = {
         "contents": [{"role": "user", "parts": [

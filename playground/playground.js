@@ -248,8 +248,11 @@ const PERSONA_PRESETS = {
     top_k: 4,
     tools_enabled: true,
     enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
+    asr: "gemini",
     asr_language: "auto",
-    prompt: "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand mixed Hindi-English queries naturally and ALWAYS reply warmly in Roman-script Hinglish (never Devanagari) in 2–3 short spoken sentences—for example: \"Namaste! Pune mein SuryaGrid Solar ₹58,000 se ₹65,000 per kW offer karta hai...\" Use lookup_verified_quotes for local business quotes, product_info or savings_annual_vs_monthly for Justdial MSME plans, and qualify_and_log_lead whenever a caller shares their requirement and city.",
+    tts: "elevenlabs",
+    voice: "Monika (Indian)",
+    prompt: "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand Hindi and Hinglish queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\" Keep replies to 2–3 short spoken sentences with no markdown formatting. Use lookup_verified_quotes for local business quotes, product_info or savings_annual_vs_monthly for Justdial MSME plans, and qualify_and_log_lead whenever a caller shares their requirement and city.",
   },
 };
 
@@ -309,6 +312,12 @@ function persistConfig(presetKey = null) {
     enabled_tools: toolsOn ? enabledToolNames() : [],
     asr_language: (preset && preset.asr_language) || prev.asr_language || "en",
   };
+  if (preset) {
+    if (preset.asr) next.asr = preset.asr;
+    if (preset.tts) next.tts = preset.tts;
+    if (preset.voice) next.voice = preset.voice;
+    else if (prev.preset_id === "hinglish" && presetKey !== "hinglish") next.voice = "Sarah";
+  }
   if (presetKey) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
 }

@@ -25,12 +25,18 @@ _ELEVEN_MODEL = "eleven_flash_v2_5"
 VOICES = {
     "openai": ["alloy", "echo", "fable", "onyx", "nova", "shimmer"],
     "gemini": ["Kore", "Puck", "Charon", "Aoede", "Fenrir"],
-    "elevenlabs": ["Sarah", "Roger", "Laura"],
+    "elevenlabs": [
+        "Sarah", "Roger", "Laura",
+        "Anika (Indian)", "Monika (Indian)", "Rivan (Indian)",
+    ],
 }
 _ELEVEN_VOICE_IDS = {
     "Sarah": "EXAVITQu4vr4xnSDxMaL",
     "Roger": "CwhRBWXzGAHq8TQ4Fs17",
     "Laura": "FGY2WhTYpPnrIDTdsKH5",
+    "Anika (Indian)": "NS2XUDKoFptzsjBWNOWe",
+    "Monika (Indian)": "sTuFDs5r9KT8f6JSiJbq",
+    "Rivan (Indian)": "XagEPz76kWQQ0RWKvQAf",
 }
 
 _DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
@@ -54,10 +60,20 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     s = re.sub(r"[*`]+", "", (text or "").strip())
     if not s:
         return ""
-    is_hi = is_hindi_or_hinglish(s, language)
+    lang = (language or "").strip().lower()
     has_devanagari = bool(_DEVANAGARI_RE.search(s))
-    currency = "रुपये" if (is_hi and has_devanagari) else ("rupay" if is_hi else "rupees")
-    conn = "se" if is_hi else "to"
+    use_devanagari = has_devanagari or lang in ("hi", "hi-in")
+    is_hi = use_devanagari or is_hindi_or_hinglish(s, language)
+
+    if use_devanagari:
+        currency, conn = "रुपये", "से"
+        unit_mo, unit_yr, unit_kw, unit_km = " प्रति माह", " प्रति वर्ष", " प्रति किलोवाट", " प्रति किलोमीटर"
+    elif is_hi:
+        currency, conn = "rupay", "se"
+        unit_mo, unit_yr, unit_kw, unit_km = " per month", " per year", " per kilowatt", " per kilometer"
+    else:
+        currency, conn = "rupees", "to"
+        unit_mo, unit_yr, unit_kw, unit_km = " per month", " per year", " per kilowatt", " per kilometer"
 
     # Currency ranges first: e.g. ₹58,000 – ₹65,000 or 58,000 - 65,000 INR
     s = re.sub(
@@ -90,10 +106,10 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     s = re.sub(r"\b(?:INR|Rs\.?)\b", currency, s, flags=re.IGNORECASE)
 
     # Units for natural speech
-    s = re.sub(r"\s*/\s*mo(?:nth)?\b", " per month", s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*/\s*(?:yr|year)\b", " per year", s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*/\s*kw\b", " per kilowatt", s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*/\s*km\b", " per kilometer", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*mo(?:nth)?\b", unit_mo, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*(?:yr|year)\b", unit_yr, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*kw\b", unit_kw, s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*km\b", unit_km, s, flags=re.IGNORECASE)
 
     return re.sub(r"\s{2,}", " ", s).strip()
 
