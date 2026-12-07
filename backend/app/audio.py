@@ -51,3 +51,22 @@ def pcm_to_wav(pcm: bytes, sample_rate: int, channels: int = 1, bits: int = 16) 
     buf.write(struct.pack("<I", len(pcm)))
     buf.write(pcm)
     return buf.getvalue()
+
+
+def pcm_to_mp3(pcm: bytes, sample_rate: int = 24000) -> tuple[bytes, str]:
+    """Compress raw 16-bit mono little-endian PCM to 64 kbps MP3 via ffmpeg,
+    falling back to WAV if ffmpeg fails."""
+    try:
+        proc = subprocess.run(
+            [
+                _ffmpeg_exe(), "-hide_banner", "-loglevel", "error",
+                "-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
+                "-f", "mp3", "-b:a", "64k", "pipe:1",
+            ],
+            input=pcm, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return proc.stdout, "audio/mpeg"
+    except Exception:
+        pass
+    return pcm_to_wav(pcm, sample_rate=sample_rate), "audio/wav"

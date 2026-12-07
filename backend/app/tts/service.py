@@ -15,11 +15,13 @@ import httpx
 from app import audio
 
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+_CLIENT = httpx.Client(timeout=_TIMEOUT)
 
 PROVIDERS = ("openai", "gemini", "elevenlabs")
 _OPENAI_MODEL = "gpt-4o-mini-tts"
-_GEMINI_MODEL = "gemini-3.8-flash-tts"
-_ELEVEN_MODEL = "eleven_flash_v2_5"
+_GEMINI_MODEL = "gemini-3.8-flash-lite-tts"
+_ELEVEN_FLASH = "eleven_flash_v2_5"
+_ELEVEN_MULTI = "eleven_multilingual_v2"
 
 # voice options surfaced to the frontend.
 VOICES = {
@@ -55,8 +57,56 @@ def is_hindi_or_hinglish(text: str, language: str | None = None) -> bool:
     return bool(_HINGLISH_RE.search(text or ""))
 
 
+_HI_0_99 = (
+    "शून्य", "एक", "दो", "तीन", "चार", "पांच", "छह", "सात", "आठ", "नौ",
+    "दस", "ग्यारह", "बारह", "तेरह", "चौदह", "पंद्रह", "सोलह", "सत्रह", "अठारह", "उन्नीस",
+    "बीस", "इक्कीस", "बाईस", "तेईस", "चौबीस", "पच्चीस", "छब्बीस", "सत्ताईस", "अट्ठाईस", "उनतीस",
+    "तीस", "इकतीस", "बत्तीस", "तैंतीस", "चौंतीस", "पैंतीस", "छत्तीस", "सैंतीस", "अड़तीस", "उनतालीस",
+    "चालीस", "इकतालीस", "बयालीस", "तैंतालीस", "चवालीस", "पैंतालीस", "छियालीस", "सैंतालीस", "अड़तालीस", "उनचास",
+    "पचास", "इक्यावन", "बावन", "तिरेपन", "चौवन", "पचपन", "छप्पन", "सत्तावन", "अट्ठावन", "उनसठ",
+    "साठ", "इकसठ", "बासठ", "तिरेसठ", "चौंसठ", "पैंसठ", "छियासठ", "सड़सठ", "अड़सठ", "उनहत्तर",
+    "सत्तर", "इकहत्तर", "बहत्तर", "तिहत्तर", "चौहत्तर", "पचहत्तर", "छिहत्तर", "सतहत्तर", "अठहत्तर", "उनासी",
+    "अस्सी", "इक्यासी", "बयासी", "तिरासी", "चौरासी", "पचासी", "छियासी", "सतासी", "अट्ठासी", "नवासी",
+    "नब्बे", "इक्यानवे", "बानवे", "तिरानवे", "चौरानवे", "पचानवे", "छियानवे", "सत्तानवे", "अट्ठानवे", "निन्यानवे",
+)
+
+
+def _int_to_hindi(n: int) -> str:
+    if n < 0:
+        return "माइनस " + _int_to_hindi(-n)
+    if n < 100:
+        return _HI_0_99[n]
+    if n < 1000:
+        q, r = divmod(n, 100)
+        head = f"{_HI_0_99[q]} सौ"
+        return head if r == 0 else f"{head} {_int_to_hindi(r)}"
+    if n < 100_000:
+        q, r = divmod(n, 1000)
+        head = f"{_int_to_hindi(q)} हज़ार"
+        return head if r == 0 else f"{head} {_int_to_hindi(r)}"
+    if n < 10_000_000:
+        q, r = divmod(n, 100_000)
+        head = f"{_int_to_hindi(q)} लाख"
+        return head if r == 0 else f"{head} {_int_to_hindi(r)}"
+    q, r = divmod(n, 10_000_000)
+    head = f"{_int_to_hindi(q)} करोड़"
+    return head if r == 0 else f"{head} {_int_to_hindi(r)}"
+
+
+def _num_to_hindi(match: re.Match) -> str:
+    int_str = match.group(1).replace(",", "")
+    frac_str = match.group(2)
+    if len(int_str) > 9:  # leave 10+ digit phone/account numbers as digits
+        return match.group(0)
+    out = _int_to_hindi(int(int_str))
+    if frac_str is not None:
+        frac_words = " ".join(_HI_0_99[int(ch)] for ch in frac_str)
+        out = f"{out} दशमलव {frac_words}"
+    return out
+
+
 def normalize_for_speech(text: str, language: str | None = None) -> str:
-    """Normalize markdown, INR currency symbols, and slash units for natural TTS."""
+    """Normalize markdown, INR currency symbols, slash units, and Hindi numbers for natural TTS."""
     s = re.sub(r"[*`]+", "", (text or "").strip())
     if not s:
         return ""
@@ -66,6 +116,8 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     is_hi = use_devanagari or is_hindi_or_hinglish(s, language)
 
     if use_devanagari:
+        s = re.sub(r"(?<![A-Za-z0-9-])JD(?![A-Za-z0-9-])", "Justdial", s)
+        s = s.replace("%", " प्रतिशत")
         currency, conn = "रुपये", "से"
         unit_mo, unit_yr, unit_kw, unit_km = " प्रति माह", " प्रति वर्ष", " प्रति किलोवाट", " प्रति किलोमीटर"
     elif is_hi:
@@ -111,6 +163,13 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     s = re.sub(r"\s*/\s*kw\b", unit_kw, s, flags=re.IGNORECASE)
     s = re.sub(r"\s*/\s*km\b", unit_km, s, flags=re.IGNORECASE)
 
+    if use_devanagari:
+        s = re.sub(
+            r"(?<![A-Za-z0-9-])(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?(?![A-Za-z0-9-])",
+            _num_to_hindi,
+            s,
+        )
+
     return re.sub(r"\s{2,}", " ", s).strip()
 
 
@@ -127,27 +186,34 @@ def _default_voice(provider: str, voice: str | None) -> str:
 
 
 def _openai(text: str, voice: str, key: str) -> tuple[bytes, str]:
-    r = httpx.post(
+    r = _CLIENT.post(
         "https://api.openai.com/v1/audio/speech",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"model": _OPENAI_MODEL, "voice": voice, "input": text, "response_format": "mp3"},
-        timeout=_TIMEOUT,
     )
     if r.status_code != 200:
         raise RuntimeError(f"OpenAI TTS error {r.status_code}: {r.text[:200]}")
     return r.content, "audio/mpeg"
 
 
-def _elevenlabs(text: str, voice: str, key: str, language_code: str | None = None) -> tuple[bytes, str]:
+def _elevenlabs(
+    text: str,
+    voice: str,
+    key: str,
+    is_hi: bool = False,
+    language_code: str | None = None,
+) -> tuple[bytes, str]:
     vid = _ELEVEN_VOICE_IDS.get(voice, list(_ELEVEN_VOICE_IDS.values())[0])
-    payload: dict = {"text": text, "model_id": _ELEVEN_MODEL}
-    if language_code:
-        payload["language_code"] = language_code
-    r = httpx.post(
+    if is_hi:
+        payload: dict = {"text": text, "model_id": _ELEVEN_MULTI}
+    else:
+        payload = {"text": text, "model_id": _ELEVEN_FLASH}
+        if language_code:
+            payload["language_code"] = language_code
+    r = _CLIENT.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
         headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
         json=payload,
-        timeout=_TIMEOUT,
     )
     if r.status_code != 200:
         raise RuntimeError(f"ElevenLabs TTS error {r.status_code}: {r.text[:200]}")
@@ -163,12 +229,12 @@ def _gemini(text: str, voice: str, key: str) -> tuple[bytes, str]:
             "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}},
         },
     }
-    r = httpx.post(url, json=body, timeout=_TIMEOUT)
+    r = _CLIENT.post(url, json=body)
     if r.status_code != 200:
         raise RuntimeError(f"Gemini TTS error {r.status_code}: {r.text[:200]}")
     part = r.json()["candidates"][0]["content"]["parts"][0]
     pcm = base64.b64decode(part["inlineData"]["data"])
-    return audio.pcm_to_wav(pcm, sample_rate=24000), "audio/wav"
+    return audio.pcm_to_mp3(pcm, sample_rate=24000)
 
 
 def synthesize(
@@ -190,10 +256,10 @@ def synthesize(
     key = _key(provider, api_key)
     is_hi = is_hindi_or_hinglish(raw_text, language)
     lang_norm = (language or "").strip().lower()
-    el_lang = "hi" if is_hi else ("en" if lang_norm in ("", "auto", "en", "en-us", "en-in") else None)
+    el_lang = None if is_hi else ("en" if lang_norm in ("", "auto", "en", "en-us", "en-in") else None)
     t0 = time.perf_counter()
     if provider == "elevenlabs":
-        data, media = _elevenlabs(spoken, v, key, language_code=el_lang)
+        data, media = _elevenlabs(spoken, v, key, is_hi=is_hi, language_code=el_lang)
     else:
         data, media = {"openai": _openai, "gemini": _gemini}[provider](spoken, v, key)
     return {"audio": data, "media_type": media, "voice": v,
