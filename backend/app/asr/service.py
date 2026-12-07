@@ -113,18 +113,20 @@ def _gemini(wav: bytes, key: str, lang: str | None) -> str:
             "Justdial, JD Sixer Pack, or Instant KYC in English. Return only the transcript text."
         )
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent?key={key}"
-    body = {
+    body: dict = {
         "contents": [{"role": "user", "parts": [
             {"text": instr},
             {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}},
         ]}]
     }
+    if _GEMINI_MODEL == "gemini-3.5-flash-lite":
+        body["generationConfig"] = {"thinkingConfig": {"thinkingLevel": "MINIMAL"}}
     r = _CLIENT.post(url, json=body)
     if r.status_code != 200:
         raise RuntimeError(f"Gemini ASR error {r.status_code}: {r.text[:200]}")
     cand = (r.json().get("candidates") or [{}])[0]
     parts = cand.get("content", {}).get("parts", [])
-    return "".join(p.get("text", "") for p in parts).strip()
+    return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
 
 
 def transcribe(raw_audio: bytes, provider: str, api_key: str | None = None,

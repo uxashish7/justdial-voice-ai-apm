@@ -1081,7 +1081,26 @@ function initSettings() {
   });
 }
 
+const CFG_V2_FLAG = "jd_cfg_v2_migrated";
+function migrateSavedCfg() {
+  try {
+    if (localStorage.getItem(CFG_V2_FLAG)) return;
+    const raw = localStorage.getItem(CFG_KEY);
+    if (raw) {
+      const cfg = JSON.parse(raw);
+      if (cfg && typeof cfg === "object") {
+        let changed = false;
+        if (cfg.endpoint === 600 || cfg.endpoint === 700) { cfg.endpoint = 450; changed = true; }
+        if (cfg.preset_id === "hinglish" && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
+        if (changed) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+      }
+    }
+    localStorage.setItem(CFG_V2_FLAG, "1");
+  } catch {}
+}
+
 function init() {
+  migrateSavedCfg();
   $("mic").addEventListener("click", () => (state.on ? stop() : start()));
   $("endpoint").addEventListener("input", (e) => $("epVal").textContent = e.target.value);
   $("buffer").addEventListener("input", (e) => $("bufVal").textContent = e.target.value);

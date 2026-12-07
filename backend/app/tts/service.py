@@ -120,22 +120,26 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
         s = s.replace("%", " प्रतिशत")
         currency, conn = "रुपये", "से"
         unit_mo, unit_yr, unit_kw, unit_km = " प्रति माह", " प्रति वर्ष", " प्रति किलोवाट", " प्रति किलोमीटर"
+        unit_kw_bare, unit_km_bare = "किलोवाट", "किलोमीटर"
     elif is_hi:
         currency, conn = "rupay", "se"
         unit_mo, unit_yr, unit_kw, unit_km = " per month", " per year", " per kilowatt", " per kilometer"
+        unit_kw_bare, unit_km_bare = "kilowatt", "kilometer"
     else:
         currency, conn = "rupees", "to"
         unit_mo, unit_yr, unit_kw, unit_km = " per month", " per year", " per kilowatt", " per kilometer"
+        unit_kw_bare, unit_km_bare = "kilowatt", "kilometer"
 
-    # Currency ranges first: e.g. ₹58,000 – ₹65,000 or 58,000 - 65,000 INR
+    # Currency ranges first: e.g. ₹58,000 – ₹65,000, ₹58,000 से ₹65,000, or ₹58,000 to ₹65,000
+    range_sep = r"\s*(?:[–—-]|(?<!\S)(?:से|to)(?!\S))\s*"
     s = re.sub(
-        r"(?:₹|(?:\bRs\.?|\bINR)\s*)\s*(\d[\d,]*(?:\.\d+)?)\s*[–—-]\s*(?:₹|(?:\bRs\.?|\bINR)\s*)?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:₹|\bINR\b|\bRs\.?))?",
+        rf"(?:₹|(?:\bRs\.?|\bINR)\s*)\s*(\d[\d,]*(?:\.\d+)?){range_sep}(?:₹|(?:\bRs\.?|\bINR)\s*)?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:₹|\bINR\b|\bRs\.?))?",
         rf"\1 {conn} \2 {currency}",
         s,
         flags=re.IGNORECASE,
     )
     s = re.sub(
-        r"(\d[\d,]*(?:\.\d+)?)\s*[–—-]\s*(\d[\d,]*(?:\.\d+)?)\s*(?:₹|\bINR\b|\bRs\.?)",
+        rf"(\d[\d,]*(?:\.\d+)?){range_sep}(\d[\d,]*(?:\.\d+)?)\s*(?:₹|\bINR\b|\bRs\.?)",
         rf"\1 {conn} \2 {currency}",
         s,
         flags=re.IGNORECASE,
@@ -157,11 +161,13 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
     s = s.replace("₹", f" {currency} ")
     s = re.sub(r"\b(?:INR|Rs\.?)\b", currency, s, flags=re.IGNORECASE)
 
-    # Units for natural speech
+    # Units for natural speech (slash, "per <unit>", and standalone bare units like "3 kW")
     s = re.sub(r"\s*/\s*mo(?:nth)?\b", unit_mo, s, flags=re.IGNORECASE)
     s = re.sub(r"\s*/\s*(?:yr|year)\b", unit_yr, s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*/\s*kw\b", unit_kw, s, flags=re.IGNORECASE)
-    s = re.sub(r"\s*/\s*km\b", unit_km, s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+)kw\b", unit_kw, s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\b|(?<=\d))kw\b", f" {unit_kw_bare}", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\s*/\s*|\s*\bper\s+)km\b", unit_km, s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:\b|(?<=\d))km\b", f" {unit_km_bare}", s, flags=re.IGNORECASE)
 
     if use_devanagari:
         s = re.sub(
