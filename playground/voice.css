@@ -39,3 +39,5 @@
 .pie-legend .pl { display: flex; align-items: center; gap: 7px; }
 .pie-legend .dot { width: 10px; height: 10px; border-radius: 2px; }
 .pie-legend .pl span:last-child { margin-left: auto; color: var(--muted); }
+.presets-bar { margin-bottom: 4px; }
+.presets-bar .preset-btn small { text-align: right; flex-shrink: 0; }

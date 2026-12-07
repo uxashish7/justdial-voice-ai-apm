@@ -218,9 +218,9 @@ export function renderHome(catalog) {
       el("div", { class: "container" }, [
         el("div", {
           class: "cta-band reveal",
-          html: `<div class="eyebrow">Free for 14 days</div>
+          html: `<div class="eyebrow">₹0 Forever Free Listing</div>
             <h2>Ready to bring your business onto ${escapeHtml(c.name)}?</h2>
-            <p>No credit card required. Start free, invite your team, and add apps whenever you need them.</p>
+            <p>Start with a JD Verified Free Listing in minutes, or combine JD Sixer Pack, Smart Assist Voice AI, and JD Omni whenever you're ready to scale.</p>
             <div style="display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap">
               <a href="products.html" class="btn btn-light">Explore products ${icon("arrow")}</a>
               <a href="pricing.html" class="btn btn-light">See plans and pricing</a>
@@ -239,7 +239,7 @@ export function renderProducts(catalog) {
     el("section", { class: "hero", style: "padding:72px 0 56px" }, [
       el("div", { class: "container" }, [
         el("div", { class: "eyebrow" }, "MSME & Voice AI Catalog"),
-        el("h1", {}, `All ${catalog.products.length} Justdial packages &amp; AI tools`),
+        el("h1", {}, `All ${catalog.products.length} Justdial packages & AI tools`),
         el("p", { class: "lead" }, "Browse Justdial's 5 MSME & Voice AI categories—from verified free listings and JD Sixer Pack to Smart Assist, JD Omni storefronts, and JD Mart B2B."),
       ]),
     ])
@@ -374,7 +374,7 @@ export function renderProductDetail(catalog) {
         ]),
         tiersGrid(p.tiers || [], p.name),
         catalog.policies?.refund
-          ? el("p", { class: "muted center", style: "margin-top:1.6rem" }, "Covered by our 30-day money-back guarantee.")
+          ? el("p", { class: "muted center", style: "margin-top:1.6rem" }, "Prepaid plans include a 7-day billing discrepancy review policy via the Merchant Portal or your relationship manager.")
           : null,
       ]),
     ])

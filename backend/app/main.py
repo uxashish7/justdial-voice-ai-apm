@@ -213,8 +213,17 @@ async def chat_stream(body: ChatBody, request: Request):
     req = _to_request(body, keys)
 
     async def gen():
-        async for event in run_stream(req):
-            yield f"data: {json.dumps(event)}\n\n"
+        tool_calls = None
+        error = None
+        try:
+            async for event in run_stream(req):
+                if event.get("type") == "done":
+                    tool_calls = (event.get("meta") or {}).get("tool_calls")
+                elif event.get("type") == "error":
+                    error = event.get("error")
+                yield f"data: {json.dumps(event)}\n\n"
+        finally:
+            _log_chat(body, request, tool_calls, error)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

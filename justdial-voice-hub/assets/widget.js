@@ -34,12 +34,17 @@
   if (!session) { session = "w-" + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(SID_KEY, session); }
 
   // ---- shared config (written by the Playground / Voice page / this widget) ----
+  function normLen(v) {
+    if (v === "short") return "low";
+    if (v === "long") return "high";
+    return v || "medium";
+  }
   function cfg() {
     var c = {};
     try { c = JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch (e) {}
     return {
       model_key: c.model_key || "gemini-flash",
-      response_length: c.response_length || "medium",
+      response_length: normLen(c.response_length),
       temperature: c.temperature != null ? c.temperature : 0.5,
       system_prompt: c.system_prompt || null,
       knowledge: c.knowledge || "rag",
@@ -170,7 +175,7 @@
       '<div class="sec"><h5>Model &amp; generation</h5>' +
         '<label>Model<select id="s-model"></select></label>' +
         '<label>Response length<select id="s-len">' +
-          opt(["short", "medium", "long"], c.response_length, { short: "Short", medium: "Medium", long: "Long" }) + '</select></label>' +
+          opt(["low", "medium", "high"], c.response_length, { low: "Short (Low)", medium: "Medium", high: "Long (High)" }) + '</select></label>' +
         '<label>Temperature <span id="s-tempv" class="hintv"></span>' +
           '<input type="range" id="s-temp" min="0" max="1" step="0.05" value="' + c.temperature + '"></label>' +
         '<label>System prompt (optional)<textarea id="s-sys" placeholder="Override the agent persona / instructions...">' + esc(c.system_prompt || "") + '</textarea></label>' +
@@ -322,7 +327,7 @@
               bubble.textContent = acc;
               msgs.scrollTop = msgs.scrollHeight;
               var m;
-              while ((m = pending.match(/[^.!?]*[.!?]+\s/)) && m[0].trim().length > 2) {
+              while ((m = pending.match(/[^.!?।]*[.!?।]+\s/)) && m[0].trim().length > 2) {
                 queueSentence(m[0]);
                 pending = pending.slice(m[0].length);
               }
@@ -333,8 +338,25 @@
               meta = ev.meta;
               var calls = (meta && meta.tool_calls) || [];
               if (calls.length) {
-                add("tools", "ran: " + calls.map(function (c) { return c.name; }).join(", "));
+                var toolLine = add("tools", "ran: " + calls.map(function (c) { return c.name; }).join(", "));
                 syncCart();
+                var loggedLead = calls.some(function (c) { return c.name === "qualify_and_log_lead"; });
+                var loggedTicket = calls.some(function (c) { return c.name === "create_support_ticket"; });
+                if (loggedLead || loggedTicket) {
+                  fetch(getBase() + "/ops?session_id=" + encodeURIComponent(session), { headers: authHeaders(false) })
+                    .then(function (resp) { return resp.json(); })
+                    .then(function (ops) {
+                      var ids = [];
+                      var leads = (ops && ops.leads) || [];
+                      var tickets = (ops && ops.tickets) || [];
+                      if (loggedLead && leads.length) ids.push(leads[leads.length - 1].lead_id);
+                      if (loggedTicket && tickets.length) ids.push(tickets[tickets.length - 1].ticket_id);
+                      if (ids.length) {
+                        toolLine.textContent += " · " + ids.join(", ");
+                        msgs.scrollTop = msgs.scrollHeight;
+                      }
+                    }).catch(function () {});
+                }
               }
             }
           }

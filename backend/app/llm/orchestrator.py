@@ -116,9 +116,13 @@ async def _ensure_summary(req: ChatRequest, session: H.Session, older, lat: Late
     return updated
 
 
+_LENGTH_ALIASES = {"short": "low", "long": "high"}
+
+
 def _assemble(req: ChatRequest, session: H.Session, retrieved_context: str | None):
+    len_key = _LENGTH_ALIASES.get(str(req.response_length or "").lower(), req.response_length)
     max_tokens, guidance = registry.LENGTH_PRESETS.get(
-        req.response_length, registry.LENGTH_PRESETS["medium"]
+        len_key, registry.LENGTH_PRESETS["medium"]
     )
     older, recent = H.split_for_context(session, req.verbatim_turns)
     system_text = prompts.build_system_prompt(
@@ -232,15 +236,47 @@ async def run_stream(req: ChatRequest) -> AsyncIterator[dict]:
     lat = Latency()
     prov, spec, session, msgs, max_tokens, older, rag_meta = await _prepare(req, lat)
 
-    # Tool turns run non-streamed (the model may take several steps); emit the
-    # resolved answer as one delta so the frontend code path is identical.
+    # Stream tool turns too: tool-call iterations run inside stream_with_tools,
+    # then the final answer streams chunk-by-chunk for low TTFA.
     if req.active_tool_specs():
+        specs = req.active_tool_specs()
+        schema = _provider_tool_schema(spec.provider, specs)
+
+        def dispatch(name, args):
+            return tools_registry.dispatch(name, args, req.session_id)
+
+        start = time.perf_counter()
+        first_at: float | None = None
+        final_res: dict | None = None
         try:
-            text, trace = await _run_tool_loop(req, prov, spec, msgs, max_tokens, lat)
+            async for ev in prov.stream_with_tools(
+                api_key=req.key_for(spec.provider),
+                model_id=spec.model_id,
+                messages=msgs,
+                tool_schema=schema,
+                dispatch=dispatch,
+                max_tokens=max_tokens,
+                temperature=req.temperature,
+            ):
+                if ev["type"] == "delta":
+                    if first_at is None:
+                        first_at = time.perf_counter()
+                        lat.add("llm_ttft", (first_at - start) * 1000.0)
+                    yield {"type": "delta", "text": ev["text"]}
+                elif ev["type"] == "result":
+                    final_res = ev
         except ProviderError as e:
             yield {"type": "error", "error": str(e)}
             return
-        yield {"type": "delta", "text": text}
+
+        text = (final_res or {}).get("text", "")
+        trace = (final_res or {}).get("trace", [])
+        llm_ms = (final_res or {}).get("llm_ms", (time.perf_counter() - start) * 1000.0)
+        tool_ms = (final_res or {}).get("tool_ms", 0.0)
+        if first_at is None:
+            lat.add("llm_ttft", llm_ms)
+        lat.add("llm_total", llm_ms)
+        lat.add("tool", tool_ms)
         _STORE.append(req.session_id, "user", req.message)
         _STORE.append(req.session_id, "assistant", text)
         meta = _meta(spec, "stream(tools)", msgs, older, session, trace)

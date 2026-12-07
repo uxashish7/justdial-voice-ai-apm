@@ -117,6 +117,82 @@ class GeminiProvider:
         res.text = res.text or "I wasn't able to finish that action."
         return res
 
+    async def stream_with_tools(
+        self, *, api_key, model_id, messages, tool_schema, dispatch: Dispatch,
+        max_tokens, temperature, max_iters=6,
+    ) -> AsyncIterator[dict]:
+        if not api_key:
+            raise ProviderError("Missing Gemini API key. Add it in the playground settings.")
+        url = f"{_BASE}/{model_id}:streamGenerateContent?alt=sse&key={api_key}"
+        body = _to_gemini(messages)
+        contents = list(body["contents"])
+        base = {k: v for k, v in body.items() if k != "contents"}
+        base["tools"] = tool_schema
+        base["generationConfig"] = {"maxOutputTokens": max_tokens, "temperature": temperature}
+        llm_ms = 0.0
+        tool_ms = 0.0
+        trace: list[dict] = []
+        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+            for _ in range(max_iters):
+                iter_parts: list[dict] = []
+                iter_calls: list[dict] = []
+                iter_text: list[str] = []
+                t0 = time.perf_counter()
+                try:
+                    async with client.stream("POST", url, json={**base, "contents": contents}) as r:
+                        if r.status_code != 200:
+                            err_body = (await r.aread()).decode("utf-8", "replace")
+                            raise ProviderError(f"Gemini stream error {r.status_code}: {err_body[:300]}")
+                        async for line in r.aiter_lines():
+                            if not line.startswith("data: "):
+                                continue
+                            try:
+                                chunk = json.loads(line[6:])
+                            except json.JSONDecodeError:
+                                continue
+                            cand = (chunk.get("candidates") or [{}])[0]
+                            parts = cand.get("content", {}).get("parts", [])
+                            for part in parts:
+                                iter_parts.append(part)
+                                if "functionCall" in part:
+                                    iter_calls.append(part["functionCall"])
+                                elif "text" in part and part["text"] and not part.get("thought"):
+                                    iter_text.append(part["text"])
+                                    if not iter_calls:
+                                        yield {"type": "delta", "text": part["text"]}
+                except httpx.HTTPError as e:
+                    raise ProviderError(f"Gemini stream request failed: {e}") from e
+                llm_ms += (time.perf_counter() - t0) * 1000.0
+                if iter_calls:
+                    contents.append({"role": "model", "parts": iter_parts})
+                    resp_parts = []
+                    for fc in iter_calls:
+                        name = fc.get("name", "")
+                        args = fc.get("args", {}) or {}
+                        ts = time.perf_counter()
+                        result = dispatch(name, args)
+                        ms = (time.perf_counter() - ts) * 1000.0
+                        tool_ms += ms
+                        trace.append({"name": name, "args": args, "result": result, "ms": round(ms, 2)})
+                        resp_parts.append({"functionResponse": {"name": name, "response": {"result": result}}})
+                    contents.append({"role": "user", "parts": resp_parts})
+                    continue
+                yield {
+                    "type": "result",
+                    "text": "".join(iter_text),
+                    "trace": trace,
+                    "llm_ms": round(llm_ms, 2),
+                    "tool_ms": round(tool_ms, 2),
+                }
+                return
+        yield {
+            "type": "result",
+            "text": "I wasn't able to finish that action.",
+            "trace": trace,
+            "llm_ms": round(llm_ms, 2),
+            "tool_ms": round(tool_ms, 2),
+        }
+
 
 def _extract_text(data: dict) -> str:
     out = []

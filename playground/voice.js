@@ -26,7 +26,7 @@ const state = {
   speechEndTs: 0,
   // Web Audio TTS playback + double-talk barge state
   ttsAnalyser: null, ttsBuf: null, queue: [], source: null, playing: false,
-  cancelled: false, mode: "batch",
+  cancelled: false, streamingTts: false, mode: "batch",
   playStartTs: 0, echoGain: 0.4, bargeFrames: 0, turnStart: 0, firstAudioAt: 0,
 };
 
@@ -246,6 +246,9 @@ function chatBody(message, mode) {
   const know = document.querySelector("#knowledge .active").dataset.v;
   const saved = loadSavedCfg();
   const toolsOn = $("toolsEnabled").checked;
+  const enabled = toolsOn && Array.isArray(saved.enabled_tools) && saved.enabled_tools.length
+    ? saved.enabled_tools
+    : (toolsOn ? null : []);
   return JSON.stringify({
     session_id: state.session, message, mode,
     model_key: $("model").value, response_length: "low",
@@ -253,7 +256,7 @@ function chatBody(message, mode) {
     top_k: saved.top_k || 4, rerank: !!saved.rerank,
     system_prompt: saved.system_prompt || null,
     tools_enabled: toolsOn,
-    enabled_tools: toolsOn ? (saved.enabled_tools || null) : [],
+    enabled_tools: enabled,
   });
 }
 
@@ -284,7 +287,7 @@ async function pipelineBatch(userText, asrMs) {
   await new Promise((r) => setTimeout(r, lat.buffer_ms)); // pre-buffer
   await enqueue(tts.audio);
   if (state.cancelled) return;
-  finishTurn(lat, "batch");
+  finishTurn(lat, "batch", chat.meta);
 }
 
 // ---- streaming: speak sentence-by-sentence as the LLM writes ----
@@ -292,9 +295,11 @@ async function pipelineStream(userText, asrMs) {
   setPhase("thinking", "thinking...");
   const bubble = addMsg("assistant", "");
   state.lastBubble = bubble;
+  state.streamingTts = true;
   let acc = "", pending = "", spoke = false, meta = null, lat0 = null;
   // capture the pieces that gate time-to-first-audio (the FIRST sentence only)
   let firstSentenceTs = 0, firstSynthMs = 0;
+  let ttsChain = Promise.resolve();
   const flush = async (text) => {
     const t = text.trim();
     if (!t || state.cancelled) return;
@@ -305,8 +310,14 @@ async function pipelineStream(userText, asrMs) {
     if (!spoke) { spoke = true; beginSpeaking(); await new Promise((r) => setTimeout(r, Number($("buffer").value))); }
     await enqueue(tts.audio);
   };
+  const queueFlush = (text) => {
+    const t = text.trim();
+    if (!t || state.cancelled) return;
+    ttsChain = ttsChain.then(() => flush(t));
+  };
   try {
     const r = await fetch(BASE + "/chat/stream", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: chatBody(userText, "stream") });
+    if (!r.ok || !r.body) { throw new Error("Stream HTTP " + r.status); }
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
     for (;;) {
       const { value, done } = await reader.read();
@@ -319,16 +330,24 @@ async function pipelineStream(userText, asrMs) {
         const ev = JSON.parse(line.slice(6));
         if (ev.type === "delta") {
           acc += ev.text; pending += ev.text; bubble.textContent = acc;
+          $("transcript").scrollTop = $("transcript").scrollHeight;
           let m;
-          while ((m = pending.match(/[^.!?]*[.!?]+(\s|$)/)) && m[0].trim().length > 2) {
-            await flush(m[0]); pending = pending.slice(m[0].length);
+          while ((m = pending.match(/[^.!?।]*[.!?।]+(\s|$)/)) && m[0].trim().length > 2) {
+            queueFlush(m[0]); pending = pending.slice(m[0].length);
           }
         } else if (ev.type === "done") { meta = ev.meta; lat0 = ev.latency; }
         else if (ev.type === "error") { bubble.textContent = "error: " + ev.error; }
       }
     }
-    if (pending.trim()) await flush(pending);
-  } catch (e) { bubble.textContent = "stream failed: " + e.message; resumeListening(); return; }
+    if (pending.trim()) queueFlush(pending);
+    await ttsChain;
+  } catch (e) {
+    state.streamingTts = false;
+    bubble.textContent = "stream failed: " + e.message;
+    resumeListening();
+    return;
+  }
+  state.streamingTts = false;
   if (state.cancelled) return;
   if (!spoke) { resumeListening(); return; }
   // TTFA breakdown: only the first sentence's LLM + TTS gate first audio
@@ -340,10 +359,56 @@ async function pipelineStream(userText, asrMs) {
     llm_total_ms: Math.max(0, llmToFirst - ragMs - toolMs),
     tool_ms: toolMs, tts_ms: firstSynthMs, buffer_ms: Number($("buffer").value),
   };
-  finishTurn(lat, "stream");
+  finishTurn(lat, "stream", meta);
+  if (!state.cancelled && !state.playing && !state.queue.length) resumeListening();
 }
 
-function finishTurn(lat, mode) {
+function escHtml(s) {
+  return String(s ?? "").replace(/[<>&"']/g, (m) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
+async function refreshVoiceCartAndOps() {
+  const cartBox = $("voiceCart");
+  const opsBox = $("voiceOps");
+  if (cartBox) {
+    try {
+      const d = await (await fetch(BASE + "/cart?session_id=" + encodeURIComponent(state.session))).json();
+      const items = d.items || [];
+      if (!items.length) {
+        cartBox.innerHTML = "<em>empty</em>";
+      } else {
+        cartBox.innerHTML = items.map((i) =>
+          `<div class="cline"><span>${escHtml(i.product_name)} · ${escHtml(i.tier)} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
+        ).join("") + `<div class="ctotal"><span>Monthly</span><span>₹${Number(d.monthly_total).toLocaleString("en-IN")}/mo</span></div>`;
+      }
+    } catch {}
+  }
+  if (opsBox) {
+    try {
+      const d = await (await fetch(BASE + "/ops?session_id=" + encodeURIComponent(state.session))).json();
+      const leads = d.leads || [];
+      const tickets = d.tickets || [];
+      if (!leads.length && !tickets.length) {
+        opsBox.innerHTML = "<em>no leads/tickets</em>";
+      } else {
+        const lHtml = leads.map((l) => {
+          const cls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
+          const budget = l.budget_inr != null ? ` · ₹${Number(l.budget_inr).toLocaleString("en-IN")}` : "";
+          return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(l.lead_id)}</span><span class="${cls}">${escHtml(l.intent_score)} intent</span></div>` +
+            `<div class="ops-sub">${escHtml(l.caller_name)} · ${escHtml(l.category)} (${escHtml(l.city_pincode)})${budget}</div></div>`;
+        });
+        const tHtml = tickets.map((t) => {
+          const kyc = t.kyc_doc_type ? ` · ${escHtml(t.kyc_doc_type)}` : "";
+          return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(t.ticket_id)}</span><span class="ops-tag">${escHtml(t.issue_type)}</span></div>` +
+            `<div class="ops-sub">${escHtml(t.business_name)}${kyc} — ${escHtml(t.summary)}</div></div>`;
+        });
+        opsBox.innerHTML = [...lHtml, ...tHtml].join("");
+      }
+    } catch {}
+  }
+}
+
+function finishTurn(lat, mode, meta = null) {
   // Round each additive stage first so displayed TTFA === exact sum of shown stages.
   const r = {
     asr_ms: Math.round(lat.asr_ms || 0),
@@ -362,7 +427,10 @@ function finishTurn(lat, mode) {
   $(mode === "stream" ? "ttfaStream" : "ttfaBatch").textContent = ttfa + "ms";
   renderPie(lat);
   const toolsPart = r.tool_ms > 0 ? ` + Tools ${r.tool_ms}` : "";
-  addMetaLine(`[${mode}] TTFA ${ttfa}ms = ASR ${r.asr_ms} + RAG ${r.rag_ms} + LLM ${r.llm_total_ms}${toolsPart} + TTS ${r.tts_ms} + buffer ${r.buffer_ms} + other ${otherMs}`);
+  const calls = (meta && meta.tool_calls) || [];
+  const toolsTag = calls.length ? ` [tools: ${calls.map((c) => c.name).join(", ")}]` : "";
+  addMetaLine(`[${mode}] TTFA ${ttfa}ms = ASR ${r.asr_ms} + RAG ${r.rag_ms} + LLM ${r.llm_total_ms}${toolsPart} + TTS ${r.tts_ms} + buffer ${r.buffer_ms} + other ${otherMs}${toolsTag}`);
+  refreshVoiceCartAndOps();
 }
 
 // ---- TTS synth + Web Audio queue playback ----
@@ -398,7 +466,7 @@ async function enqueue(arrayBuffer) {
 function playNext() {
   if (state.cancelled) { state.queue = []; state.playing = false; return; }
   const buf = state.queue.shift();
-  if (!buf) { state.playing = false; if (state.phase === "speaking") resumeListening(); return; }
+  if (!buf) { state.playing = false; if (state.phase === "speaking" && !state.streamingTts) resumeListening(); return; }
   state.playing = true;
   const src = state.ac.createBufferSource();
   src.buffer = buf;
@@ -411,6 +479,7 @@ function playNext() {
 
 function stopPlayback() {
   state.cancelled = true;
+  state.streamingTts = false;
   state.queue = [];
   if (state.source) { try { state.source.onended = null; state.source.stop(); } catch {} state.source = null; }
   state.playing = false;
@@ -500,6 +569,80 @@ function syncVoices(preferredVoice) {
 }
 // Shared agent config consumed by the website widget (merges with playground's).
 const CFG_KEY = "jd_agent_config";
+const MSME_TOOLS = [
+  "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
+  "sort_products", "top_k_expensive", "remove_item", "checkout_item",
+  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+];
+const PERSONA_PRESETS = {
+  msme: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: MSME_TOOLS,
+    asr_language: "en",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. If a caller shares their business requirement, city, or budget, call qualify_and_log_lead to log them in the CRM.",
+  },
+  support: {
+    knowledge: "rag",
+    top_k: 5,
+    tools_enabled: true,
+    enabled_tools: ["create_support_ticket"],
+    asr_language: "en",
+    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Whenever a merchant reports a pending KYC, billing dispute, listing edit, or callback issue, call create_support_ticket immediately (using 'Caller Business' if business_name was not given).",
+  },
+  genie: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    asr_language: "en",
+    prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Always call lookup_verified_quotes for verified local listings, ratings, badges, response times, and INR quote ranges, and call qualify_and_log_lead when the user wants a callback or shares a requirement with city/budget. Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
+  },
+  hinglish: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
+    asr: "gemini",
+    asr_language: "auto",
+    tts: "elevenlabs",
+    voice: "Monika (Indian)",
+    prompt: "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand Hindi and Hinglish queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\" Keep replies to 2–3 short spoken sentences with no markdown formatting. Use lookup_verified_quotes for local business quotes, product_info or savings_annual_vs_monthly for Justdial MSME plans, and qualify_and_log_lead whenever a caller shares their requirement and city.",
+  },
+};
+function setActivePresetBtn(key) {
+  document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.preset === key)
+  );
+}
+function applyPreset(key, save = true) {
+  const p = PERSONA_PRESETS[key];
+  if (!p) return;
+  document.querySelectorAll("#knowledge button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === p.knowledge)
+  );
+  $("toolsEnabled").checked = p.tools_enabled;
+  const prev = loadSavedCfg();
+  if (p.asr && [...$("asr").options].some((o) => o.value === p.asr)) {
+    $("asr").value = p.asr;
+    updateAsrHint();
+    if (state.on) { stopBrowserASR(); resumeListening(); }
+  }
+  if (p.asr_language && [...$("asrLang").options].some((o) => o.value === p.asr_language)) {
+    $("asrLang").value = p.asr_language;
+  }
+  if (p.tts && [...$("tts").options].some((o) => o.value === p.tts)) {
+    $("tts").value = p.tts;
+  }
+  if (p.voice) {
+    syncVoices(p.voice);
+  } else if (prev.preset_id === "hinglish" && key !== "hinglish") {
+    syncVoices("Sarah");
+  }
+  setActivePresetBtn(key);
+  if (save) persistConfig(key);
+}
 function applySavedControls() {
   const saved = loadSavedCfg();
   if (saved.knowledge) {
@@ -514,21 +657,39 @@ function applySavedControls() {
   if (saved.barge) $("barge").value = saved.barge;
   if (saved.endpoint) { $("endpoint").value = saved.endpoint; $("epVal").textContent = saved.endpoint; }
   if (saved.buffer != null) { $("buffer").value = saved.buffer; $("bufVal").textContent = saved.buffer; }
+  const matched = saved.preset_id && PERSONA_PRESETS[saved.preset_id]
+    ? saved.preset_id
+    : Object.keys(PERSONA_PRESETS).find((k) => PERSONA_PRESETS[k].prompt === saved.system_prompt);
+  setActivePresetBtn(matched || "");
 }
-function persistConfig() {
+function persistConfig(presetKey = null) {
   const know = document.querySelector("#knowledge .active")?.dataset.v || "rag";
   const toolsOn = $("toolsEnabled").checked;
   const prev = loadSavedCfg();
+  const preset = typeof presetKey === "string" && PERSONA_PRESETS[presetKey] ? PERSONA_PRESETS[presetKey] : null;
+  let enabled = [];
+  if (toolsOn) {
+    if (preset) enabled = preset.enabled_tools;
+    else if (Array.isArray(prev.enabled_tools) && prev.enabled_tools.length) enabled = prev.enabled_tools;
+    else if (prev.preset_id && PERSONA_PRESETS[prev.preset_id]) enabled = PERSONA_PRESETS[prev.preset_id].enabled_tools;
+    else enabled = null;
+  }
   const next = {
     ...prev,
     model_key: $("model").value || prev.model_key || "gemini-flash",
     knowledge: know,
+    top_k: preset ? preset.top_k : (prev.top_k || 4),
+    system_prompt: preset ? preset.prompt : (prev.system_prompt || null),
     tools_enabled: toolsOn,
-    enabled_tools: toolsOn ? (prev.enabled_tools ?? null) : [],
-    asr: $("asr").value, asr_language: $("asrLang").value, tts: $("tts").value, voice: $("voice").value,
+    enabled_tools: enabled,
+    asr: (preset && preset.asr) || $("asr").value || prev.asr || "elevenlabs",
+    asr_language: (preset && preset.asr_language) || $("asrLang").value || prev.asr_language || "en",
+    tts: (preset && preset.tts) || $("tts").value || prev.tts || "elevenlabs",
+    voice: (preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Sarah" : ($("voice").value || prev.voice || "Sarah")),
     endpoint: Number($("endpoint").value), buffer: Number($("buffer").value),
     barge: $("barge").value,
   };
+  if (preset) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
 }
 
@@ -568,15 +729,31 @@ function init() {
   $("asr").addEventListener("change", () => { updateAsrHint(); if (state.on) { stopBrowserASR(); resumeListening(); } });
   document.querySelectorAll("#knowledge button").forEach((b) =>
     b.addEventListener("click", () => { document.querySelectorAll("#knowledge button").forEach((x) => x.classList.remove("active")); b.classList.add("active"); }));
+  document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
+    b.addEventListener("click", () => applyPreset(b.dataset.preset, true))
+  );
   applySavedControls();
   initSettings();
   if ($("bannerKeysBtn")) $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
-  Promise.all([refreshHealth(), loadModels(), loadVoices()]).then(() => { updateAsrHint(); persistConfig(); });
+  Promise.all([refreshHealth(), loadModels(), loadVoices()]).then(() => {
+    const saved = loadSavedCfg();
+    if (!saved.system_prompt) {
+      applyPreset("msme", true);
+    } else {
+      applySavedControls();
+      if (saved.asr && [...$("asr").options].some((o) => o.value === saved.asr)) $("asr").value = saved.asr;
+      if (saved.tts && [...$("tts").options].some((o) => o.value === saved.tts)) $("tts").value = saved.tts;
+      syncVoices(saved.voice);
+    }
+    updateAsrHint();
+    persistConfig();
+  });
   const cp = document.querySelector(".controls");
-  cp.addEventListener("change", persistConfig);
-  cp.addEventListener("input", persistConfig);
-  document.querySelectorAll("#knowledge button, #mode button").forEach((b) => b.addEventListener("click", persistConfig));
+  cp.addEventListener("change", () => persistConfig());
+  cp.addEventListener("input", () => persistConfig());
+  document.querySelectorAll("#knowledge button, #mode button").forEach((b) => b.addEventListener("click", () => persistConfig()));
   renderPie({});
+  refreshVoiceCartAndOps();
 }
 
 init();

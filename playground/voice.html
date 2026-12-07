@@ -26,6 +26,16 @@
     <aside class="panel controls">
       <h2>Voice pipeline</h2>
 
+      <div class="field">
+        <span>Justdial Persona Presets</span>
+        <div id="presetsBar" class="presets-bar">
+          <button type="button" class="preset-btn active" data-preset="msme"><span>MSME Growth &amp; Smart Assist</span><small>RAG · k=4 · 12 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="support"><span>Support Phase 3 &amp; KYC</span><small>RAG · k=5 · Ticket Tool ON</small></button>
+          <button type="button" class="preset-btn" data-preset="genie"><span>JD Genie Quote Concierge</span><small>RAG · k=4 · 2 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="hinglish"><span>Hinglish Tier II/III Voice</span><small>Auto/Hinglish · RAG · k=4 · 4 Tools ON</small></button>
+        </div>
+      </div>
+
       <label class="field"><span>ASR (speech-to-text)</span><select id="asr"></select></label>
       <p class="hint" id="asrHint"></p>
 
@@ -54,14 +64,14 @@
       <label class="field"><span>Voice</span><select id="voice"></select></label>
 
       <label class="field">
-        <span>Endpoint silence: <b id="epVal">600</b> ms</span>
-        <input type="range" id="endpoint" min="200" max="1500" step="50" value="600" />
+        <span>Endpoint silence: <b id="epVal">450</b> ms</span>
+        <input type="range" id="endpoint" min="200" max="1500" step="50" value="450" />
         <small class="hint">How long a pause ends your turn (server ASR modes).</small>
       </label>
 
       <label class="field">
-        <span>TTS pre-buffer: <b id="bufVal">150</b> ms</span>
-        <input type="range" id="buffer" min="0" max="1000" step="50" value="150" />
+        <span>TTS pre-buffer: <b id="bufVal">120</b> ms</span>
+        <input type="range" id="buffer" min="0" max="1000" step="50" value="120" />
         <small class="hint">Audio buffered before playback. More = smoother, higher latency.</small>
       </label>
 
@@ -79,8 +89,8 @@
         <select id="barge">
           <option value="off">Off (no interrupt)</option>
           <option value="low">Low sensitivity</option>
-          <option value="medium">Medium sensitivity</option>
-          <option value="high" selected>High sensitivity (default)</option>
+          <option value="medium" selected>Medium sensitivity</option>
+          <option value="high">High sensitivity</option>
         </select>
         <small class="hint">How easily talking interrupts the agent. Echo-aware double-talk detector. Lower = fewer accidental cut-offs; headphones help.</small>
       </label>
@@ -132,6 +142,10 @@
           <tr><td>Streaming</td><td id="ttfaStream">-</td></tr>
         </tbody>
       </table>
+
+      <h3>Cart &amp; CRM / Support (Last Session)</h3>
+      <div id="voiceCart" class="cart-view"><em>empty</em></div>
+      <div id="voiceOps" class="ops-view" style="margin-top:6px"><em>no leads/tickets</em></div>
     </aside>
   </main>
 
