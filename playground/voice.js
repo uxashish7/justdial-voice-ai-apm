@@ -957,7 +957,7 @@ const PERSONA_PRESETS = {
     top_k: 4,
     tools_enabled: true,
     enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
-    asr: "gemini",
+    asr: "elevenlabs",
     asr_language: "auto",
     tts: "elevenlabs",
     voice: "Monika (Indian)",

@@ -147,7 +147,8 @@ small.hint { margin: 0; }
 .presets-bar .preset-btn {
   text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel-2); color: var(--ink); font: inherit; font-size: 12.5px; cursor: pointer;
-  display: flex; justify-content: space-between; align-items: center; gap: 8px; transition: border-color .15s, background .15s;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; line-height: 1.25;
+  transition: border-color .15s, background .15s;
 }
 .presets-bar .preset-btn small { color: var(--muted); font-size: 11px; }
 .presets-bar .preset-btn:hover { border-color: var(--brand-2); }

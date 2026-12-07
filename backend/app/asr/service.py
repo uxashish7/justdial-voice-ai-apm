@@ -30,6 +30,7 @@ def _clean_transcript(text: str) -> str:
     return stripped if _WORD_RE.search(stripped) else ""
 
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+_CLIENT = httpx.Client(timeout=_TIMEOUT)
 
 PROVIDERS = ("openai", "gemini", "elevenlabs")
 _OPENAI_MODEL = "gpt-4o-transcribe"
@@ -69,12 +70,11 @@ def _openai(wav: bytes, key: str, lang: str | None) -> str:
     data = {"model": _OPENAI_MODEL, "response_format": "json"}
     if lang:  # ISO-639-1
         data["language"] = lang
-    r = httpx.post(
+    r = _CLIENT.post(
         "https://api.openai.com/v1/audio/transcriptions",
         headers={"Authorization": f"Bearer {key}"},
         files={"file": ("audio.wav", wav, "audio/wav")},
         data=data,
-        timeout=_TIMEOUT,
     )
     if r.status_code != 200:
         raise RuntimeError(f"OpenAI ASR error {r.status_code}: {r.text[:200]}")
@@ -87,12 +87,11 @@ def _elevenlabs(wav: bytes, key: str, lang: str | None) -> str:
     data = {"model_id": _ELEVEN_MODEL, "tag_audio_events": "false", "diarize": "false"}
     if lang:  # scribe accepts ISO-639-1 or ISO-639-3
         data["language_code"] = lang
-    r = httpx.post(
+    r = _CLIENT.post(
         "https://api.elevenlabs.io/v1/speech-to-text",
         headers={"xi-api-key": key},
         files={"file": ("audio.wav", wav, "audio/wav")},
         data=data,
-        timeout=_TIMEOUT,
     )
     if r.status_code != 200:
         raise RuntimeError(f"ElevenLabs ASR error {r.status_code}: {r.text[:200]}")
@@ -120,7 +119,7 @@ def _gemini(wav: bytes, key: str, lang: str | None) -> str:
             {"inline_data": {"mime_type": "audio/wav", "data": base64.b64encode(wav).decode()}},
         ]}]
     }
-    r = httpx.post(url, json=body, timeout=_TIMEOUT)
+    r = _CLIENT.post(url, json=body)
     if r.status_code != 200:
         raise RuntimeError(f"Gemini ASR error {r.status_code}: {r.text[:200]}")
     cand = (r.json().get("candidates") or [{}])[0]

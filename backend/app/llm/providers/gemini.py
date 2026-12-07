@@ -11,10 +11,13 @@ from typing import AsyncIterator
 
 import httpx
 
-from app.llm.providers.base import Completion, Dispatch, Message, ProviderError, ToolRunResult
+from app.llm.providers.base import (
+    Completion, Dispatch, Message, ProviderError, SharedAsyncClient, ToolRunResult,
+)
 
 _BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+_HTTP = SharedAsyncClient(_TIMEOUT)
 
 
 def _to_gemini(messages: list[Message]):
@@ -30,9 +33,16 @@ def _to_gemini(messages: list[Message]):
     return body
 
 
-def _payload(messages, max_tokens, temperature):
+def _gen_config(model_id: str, max_tokens: int, temperature: float) -> dict:
+    cfg: dict = {"maxOutputTokens": max_tokens, "temperature": temperature}
+    if model_id == "gemini-3.5-flash-lite":
+        cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+    return cfg
+
+
+def _payload(model_id: str, messages, max_tokens: int, temperature: float) -> dict:
     body = _to_gemini(messages)
-    body["generationConfig"] = {"maxOutputTokens": max_tokens, "temperature": temperature}
+    body["generationConfig"] = _gen_config(model_id, max_tokens, temperature)
     return body
 
 
@@ -43,11 +53,11 @@ class GeminiProvider:
         if not api_key:
             raise ProviderError("Missing Gemini API key. Add it in the playground settings.")
         url = f"{_BASE}/{model_id}:generateContent?key={api_key}"
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            try:
-                r = await client.post(url, json=_payload(messages, max_tokens, temperature))
-            except httpx.HTTPError as e:
-                raise ProviderError(f"Gemini request failed: {e}") from e
+        client = _HTTP.get()
+        try:
+            r = await client.post(url, json=_payload(model_id, messages, max_tokens, temperature))
+        except httpx.HTTPError as e:
+            raise ProviderError(f"Gemini request failed: {e}") from e
         if r.status_code != 200:
             raise ProviderError(f"Gemini error {r.status_code}: {_err(r)}")
         data = r.json()
@@ -59,20 +69,20 @@ class GeminiProvider:
         if not api_key:
             raise ProviderError("Missing Gemini API key. Add it in the playground settings.")
         url = f"{_BASE}/{model_id}:streamGenerateContent?alt=sse&key={api_key}"
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            async with client.stream("POST", url, json=_payload(messages, max_tokens, temperature)) as r:
-                if r.status_code != 200:
-                    body = (await r.aread()).decode("utf-8", "replace")
-                    raise ProviderError(f"Gemini stream error {r.status_code}: {body[:300]}")
-                async for line in r.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    try:
-                        piece = _extract_text(json.loads(line[6:]))
-                    except json.JSONDecodeError:
-                        continue
-                    if piece:
-                        yield piece
+        client = _HTTP.get()
+        async with client.stream("POST", url, json=_payload(model_id, messages, max_tokens, temperature)) as r:
+            if r.status_code != 200:
+                body = (await r.aread()).decode("utf-8", "replace")
+                raise ProviderError(f"Gemini stream error {r.status_code}: {body[:300]}")
+            async for line in r.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                try:
+                    piece = _extract_text(json.loads(line[6:]))
+                except json.JSONDecodeError:
+                    continue
+                if piece:
+                    yield piece
 
 
     async def chat_with_tools(
@@ -86,34 +96,36 @@ class GeminiProvider:
         contents = body["contents"]
         base = {k: v for k, v in body.items() if k != "contents"}
         base["tools"] = tool_schema
-        base["generationConfig"] = {"maxOutputTokens": max_tokens, "temperature": temperature}
+        base["generationConfig"] = _gen_config(model_id, max_tokens, temperature)
         res = ToolRunResult(text="")
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            for _ in range(max_iters):
-                res.iters += 1
-                t0 = time.perf_counter()
-                r = await client.post(url, json={**base, "contents": contents})
-                res.llm_ms += (time.perf_counter() - t0) * 1000.0
-                if r.status_code != 200:
-                    raise ProviderError(f"Gemini error {r.status_code}: {_err(r)}")
-                cand = (r.json().get("candidates") or [{}])[0]
-                parts = cand.get("content", {}).get("parts", [])
-                calls = [p["functionCall"] for p in parts if "functionCall" in p]
-                if not calls:
-                    res.text = "".join(p["text"] for p in parts if "text" in p)
-                    return res
-                contents.append({"role": "model", "parts": parts})
-                resp_parts = []
-                for fc in calls:
-                    name = fc.get("name", "")
-                    args = fc.get("args", {}) or {}
-                    ts = time.perf_counter()
-                    result = dispatch(name, args)
-                    ms = (time.perf_counter() - ts) * 1000.0
-                    res.tool_ms += ms
-                    res.trace.append({"name": name, "args": args, "result": result, "ms": round(ms, 2)})
-                    resp_parts.append({"functionResponse": {"name": name, "response": {"result": result}}})
-                contents.append({"role": "user", "parts": resp_parts})
+        client = _HTTP.get()
+        for _ in range(max_iters):
+            res.iters += 1
+            t0 = time.perf_counter()
+            r = await client.post(url, json={**base, "contents": contents})
+            res.llm_ms += (time.perf_counter() - t0) * 1000.0
+            if r.status_code != 200:
+                raise ProviderError(f"Gemini error {r.status_code}: {_err(r)}")
+            cand = (r.json().get("candidates") or [{}])[0]
+            parts = cand.get("content", {}).get("parts", [])
+            calls = [p["functionCall"] for p in parts if "functionCall" in p]
+            if not calls:
+                res.text = "".join(
+                    p["text"] for p in parts if "text" in p and not p.get("thought")
+                )
+                return res
+            contents.append({"role": "model", "parts": parts})
+            resp_parts = []
+            for fc in calls:
+                name = fc.get("name", "")
+                args = fc.get("args", {}) or {}
+                ts = time.perf_counter()
+                result = dispatch(name, args)
+                ms = (time.perf_counter() - ts) * 1000.0
+                res.tool_ms += ms
+                res.trace.append({"name": name, "args": args, "result": result, "ms": round(ms, 2)})
+                resp_parts.append({"functionResponse": {"name": name, "response": {"result": result}}})
+            contents.append({"role": "user", "parts": resp_parts})
         res.text = res.text or "I wasn't able to finish that action."
         return res
 
@@ -128,63 +140,63 @@ class GeminiProvider:
         contents = list(body["contents"])
         base = {k: v for k, v in body.items() if k != "contents"}
         base["tools"] = tool_schema
-        base["generationConfig"] = {"maxOutputTokens": max_tokens, "temperature": temperature}
+        base["generationConfig"] = _gen_config(model_id, max_tokens, temperature)
         llm_ms = 0.0
         tool_ms = 0.0
         trace: list[dict] = []
-        async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            for _ in range(max_iters):
-                iter_parts: list[dict] = []
-                iter_calls: list[dict] = []
-                iter_text: list[str] = []
-                t0 = time.perf_counter()
-                try:
-                    async with client.stream("POST", url, json={**base, "contents": contents}) as r:
-                        if r.status_code != 200:
-                            err_body = (await r.aread()).decode("utf-8", "replace")
-                            raise ProviderError(f"Gemini stream error {r.status_code}: {err_body[:300]}")
-                        async for line in r.aiter_lines():
-                            if not line.startswith("data: "):
-                                continue
-                            try:
-                                chunk = json.loads(line[6:])
-                            except json.JSONDecodeError:
-                                continue
-                            cand = (chunk.get("candidates") or [{}])[0]
-                            parts = cand.get("content", {}).get("parts", [])
-                            for part in parts:
-                                iter_parts.append(part)
-                                if "functionCall" in part:
-                                    iter_calls.append(part["functionCall"])
-                                elif "text" in part and part["text"] and not part.get("thought"):
-                                    iter_text.append(part["text"])
-                                    if not iter_calls:
-                                        yield {"type": "delta", "text": part["text"]}
-                except httpx.HTTPError as e:
-                    raise ProviderError(f"Gemini stream request failed: {e}") from e
-                llm_ms += (time.perf_counter() - t0) * 1000.0
-                if iter_calls:
-                    contents.append({"role": "model", "parts": iter_parts})
-                    resp_parts = []
-                    for fc in iter_calls:
-                        name = fc.get("name", "")
-                        args = fc.get("args", {}) or {}
-                        ts = time.perf_counter()
-                        result = dispatch(name, args)
-                        ms = (time.perf_counter() - ts) * 1000.0
-                        tool_ms += ms
-                        trace.append({"name": name, "args": args, "result": result, "ms": round(ms, 2)})
-                        resp_parts.append({"functionResponse": {"name": name, "response": {"result": result}}})
-                    contents.append({"role": "user", "parts": resp_parts})
-                    continue
-                yield {
-                    "type": "result",
-                    "text": "".join(iter_text),
-                    "trace": trace,
-                    "llm_ms": round(llm_ms, 2),
-                    "tool_ms": round(tool_ms, 2),
-                }
-                return
+        client = _HTTP.get()
+        for _ in range(max_iters):
+            iter_parts: list[dict] = []
+            iter_calls: list[dict] = []
+            iter_text: list[str] = []
+            t0 = time.perf_counter()
+            try:
+                async with client.stream("POST", url, json={**base, "contents": contents}) as r:
+                    if r.status_code != 200:
+                        err_body = (await r.aread()).decode("utf-8", "replace")
+                        raise ProviderError(f"Gemini stream error {r.status_code}: {err_body[:300]}")
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        try:
+                            chunk = json.loads(line[6:])
+                        except json.JSONDecodeError:
+                            continue
+                        cand = (chunk.get("candidates") or [{}])[0]
+                        parts = cand.get("content", {}).get("parts", [])
+                        for part in parts:
+                            iter_parts.append(part)
+                            if "functionCall" in part:
+                                iter_calls.append(part["functionCall"])
+                            elif "text" in part and part["text"] and not part.get("thought"):
+                                iter_text.append(part["text"])
+                                if not iter_calls:
+                                    yield {"type": "delta", "text": part["text"]}
+            except httpx.HTTPError as e:
+                raise ProviderError(f"Gemini stream request failed: {e}") from e
+            llm_ms += (time.perf_counter() - t0) * 1000.0
+            if iter_calls:
+                contents.append({"role": "model", "parts": iter_parts})
+                resp_parts = []
+                for fc in iter_calls:
+                    name = fc.get("name", "")
+                    args = fc.get("args", {}) or {}
+                    ts = time.perf_counter()
+                    result = dispatch(name, args)
+                    ms = (time.perf_counter() - ts) * 1000.0
+                    tool_ms += ms
+                    trace.append({"name": name, "args": args, "result": result, "ms": round(ms, 2)})
+                    resp_parts.append({"functionResponse": {"name": name, "response": {"result": result}}})
+                contents.append({"role": "user", "parts": resp_parts})
+                continue
+            yield {
+                "type": "result",
+                "text": "".join(iter_text),
+                "trace": trace,
+                "llm_ms": round(llm_ms, 2),
+                "tool_ms": round(tool_ms, 2),
+            }
+            return
         yield {
             "type": "result",
             "text": "I wasn't able to finish that action.",
@@ -198,7 +210,7 @@ def _extract_text(data: dict) -> str:
     out = []
     for cand in data.get("candidates", []):
         for part in cand.get("content", {}).get("parts", []):
-            if "text" in part:
+            if "text" in part and not part.get("thought"):
                 out.append(part["text"])
     return "".join(out)
 

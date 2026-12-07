@@ -204,12 +204,9 @@ def _elevenlabs(
     language_code: str | None = None,
 ) -> tuple[bytes, str]:
     vid = _ELEVEN_VOICE_IDS.get(voice, list(_ELEVEN_VOICE_IDS.values())[0])
-    if is_hi:
-        payload: dict = {"text": text, "model_id": _ELEVEN_MULTI}
-    else:
-        payload = {"text": text, "model_id": _ELEVEN_FLASH}
-        if language_code:
-            payload["language_code"] = language_code
+    payload: dict = {"text": text, "model_id": _ELEVEN_FLASH}
+    if not is_hi and language_code:
+        payload["language_code"] = language_code
     r = _CLIENT.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
         headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},

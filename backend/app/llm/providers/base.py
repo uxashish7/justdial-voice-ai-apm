@@ -6,8 +6,11 @@ per request); providers never read the environment directly.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable, Literal, Protocol
+
+import httpx
 
 Role = Literal["system", "user", "assistant"]
 
@@ -39,6 +42,22 @@ class ToolRunResult:
 
 class ProviderError(RuntimeError):
     """Raised with a user-safe message when a provider call fails."""
+
+
+class SharedAsyncClient:
+    """Lazy loop-bound httpx.AsyncClient holder for TLS connection reuse."""
+
+    def __init__(self, timeout: httpx.Timeout) -> None:
+        self._timeout = timeout
+        self._client: httpx.AsyncClient | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def get(self) -> httpx.AsyncClient:
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._client.is_closed or self._loop is not loop:
+            self._client = httpx.AsyncClient(timeout=self._timeout)
+            self._loop = loop
+        return self._client
 
 
 class LLMProvider(Protocol):

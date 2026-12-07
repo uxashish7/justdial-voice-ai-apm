@@ -40,6 +40,6 @@
 .pie-legend .dot { width: 10px; height: 10px; border-radius: 2px; }
 .pie-legend .pl span:last-child { margin-left: auto; color: var(--muted); }
 .presets-bar { margin-bottom: 4px; }
-.presets-bar .preset-btn small { text-align: right; flex-shrink: 0; }
+.presets-bar .preset-btn small { text-align: left; }
 .field.is-disabled, .hint.is-disabled { opacity: .42; pointer-events: none; }
 #engine button { font-size: 12px; line-height: 1.25; }
