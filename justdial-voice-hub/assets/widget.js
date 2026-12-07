@@ -450,7 +450,7 @@
     if (V.cancelled) return;
     var c = cfg(), ab;
     try {
-      var r = await fetch(getBase() + "/tts", { method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, provider: c.tts, voice: c.voice }) });
+      var r = await fetch(getBase() + "/tts", { method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, provider: c.tts, voice: c.voice, language: c.asr_language }) });
       if (!r.ok || V.cancelled) return;
       ab = await r.arrayBuffer();
     } catch (e) { return; }

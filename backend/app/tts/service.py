@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 
 import httpx
@@ -31,6 +32,70 @@ _ELEVEN_VOICE_IDS = {
     "Roger": "CwhRBWXzGAHq8TQ4Fs17",
     "Laura": "FGY2WhTYpPnrIDTdsKH5",
 }
+
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+_HINGLISH_RE = re.compile(
+    r"\b(?:namaste|mein|hain|hai|chahiye|kya|rupay|se|ka|ki|ke)\b",
+    re.IGNORECASE,
+)
+
+
+def is_hindi_or_hinglish(text: str, language: str | None = None) -> bool:
+    lang = (language or "").strip().lower()
+    if lang in ("hi", "hi-in", "hinglish"):
+        return True
+    if _DEVANAGARI_RE.search(text or ""):
+        return True
+    return bool(_HINGLISH_RE.search(text or ""))
+
+
+def normalize_for_speech(text: str, language: str | None = None) -> str:
+    """Normalize markdown, INR currency symbols, and slash units for natural TTS."""
+    s = re.sub(r"[*`]+", "", (text or "").strip())
+    if not s:
+        return ""
+    is_hi = is_hindi_or_hinglish(s, language)
+    has_devanagari = bool(_DEVANAGARI_RE.search(s))
+    currency = "रुपये" if (is_hi and has_devanagari) else ("rupay" if is_hi else "rupees")
+    conn = "se" if is_hi else "to"
+
+    # Currency ranges first: e.g. ₹58,000 – ₹65,000 or 58,000 - 65,000 INR
+    s = re.sub(
+        r"(?:₹|(?:\bRs\.?|\bINR)\s*)\s*(\d[\d,]*(?:\.\d+)?)\s*[–—-]\s*(?:₹|(?:\bRs\.?|\bINR)\s*)?\s*(\d[\d,]*(?:\.\d+)?)(?:\s*(?:₹|\bINR\b|\bRs\.?))?",
+        rf"\1 {conn} \2 {currency}",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"(\d[\d,]*(?:\.\d+)?)\s*[–—-]\s*(\d[\d,]*(?:\.\d+)?)\s*(?:₹|\bINR\b|\bRs\.?)",
+        rf"\1 {conn} \2 {currency}",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Single currency before or after numbers
+    s = re.sub(
+        r"(?:₹|(?:\bRs\.?|\bINR))\s*(\d[\d,]*(?:\.\d+)?)",
+        rf"\1 {currency}",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(
+        r"(\d[\d,]*(?:\.\d+)?)\s*(?:₹|\bINR\b|\bRs\.?)",
+        rf"\1 {currency}",
+        s,
+        flags=re.IGNORECASE,
+    )
+    # Any remaining standalone ₹ / INR / Rs.
+    s = s.replace("₹", f" {currency} ")
+    s = re.sub(r"\b(?:INR|Rs\.?)\b", currency, s, flags=re.IGNORECASE)
+
+    # Units for natural speech
+    s = re.sub(r"\s*/\s*mo(?:nth)?\b", " per month", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*(?:yr|year)\b", " per year", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*kw\b", " per kilowatt", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*/\s*km\b", " per kilometer", s, flags=re.IGNORECASE)
+
+    return re.sub(r"\s{2,}", " ", s).strip()
 
 
 def _key(provider: str, override: str | None) -> str:
@@ -57,12 +122,15 @@ def _openai(text: str, voice: str, key: str) -> tuple[bytes, str]:
     return r.content, "audio/mpeg"
 
 
-def _elevenlabs(text: str, voice: str, key: str) -> tuple[bytes, str]:
+def _elevenlabs(text: str, voice: str, key: str, language_code: str | None = None) -> tuple[bytes, str]:
     vid = _ELEVEN_VOICE_IDS.get(voice, list(_ELEVEN_VOICE_IDS.values())[0])
+    payload: dict = {"text": text, "model_id": _ELEVEN_MODEL}
+    if language_code:
+        payload["language_code"] = language_code
     r = httpx.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
         headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
-        json={"text": text, "model_id": _ELEVEN_MODEL},
+        json=payload,
         timeout=_TIMEOUT,
     )
     if r.status_code != 200:
@@ -87,15 +155,30 @@ def _gemini(text: str, voice: str, key: str) -> tuple[bytes, str]:
     return audio.pcm_to_wav(pcm, sample_rate=24000), "audio/wav"
 
 
-def synthesize(text: str, provider: str, voice: str | None = None, api_key: str | None = None) -> dict:
+def synthesize(
+    text: str,
+    provider: str,
+    voice: str | None = None,
+    api_key: str | None = None,
+    language: str | None = None,
+) -> dict:
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown TTS provider '{provider}'. Use one of {PROVIDERS}.")
-    text = (text or "").strip()
-    if not text:
+    raw_text = (text or "").strip()
+    if not raw_text:
+        raise ValueError("Empty text for TTS.")
+    spoken = normalize_for_speech(raw_text, language)
+    if not spoken:
         raise ValueError("Empty text for TTS.")
     v = _default_voice(provider, voice)
     key = _key(provider, api_key)
+    is_hi = is_hindi_or_hinglish(raw_text, language)
+    lang_norm = (language or "").strip().lower()
+    el_lang = "hi" if is_hi else ("en" if lang_norm in ("", "auto", "en", "en-us", "en-in") else None)
     t0 = time.perf_counter()
-    data, media = {"openai": _openai, "gemini": _gemini, "elevenlabs": _elevenlabs}[provider](text, v, key)
+    if provider == "elevenlabs":
+        data, media = _elevenlabs(spoken, v, key, language_code=el_lang)
+    else:
+        data, media = {"openai": _openai, "gemini": _gemini}[provider](spoken, v, key)
     return {"audio": data, "media_type": media, "voice": v,
             "tts_ms": round((time.perf_counter() - t0) * 1000.0, 2)}

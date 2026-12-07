@@ -263,13 +263,17 @@ class TTSBody(BaseModel):
     text: str = Field(min_length=1, max_length=8000)
     provider: str = "elevenlabs"
     voice: str | None = None
+    language: str | None = None
 
 
 @app.post("/tts")
 def tts(body: TTSBody, request: Request):
     keys = resolve_keys(request)
     try:
-        out = tts_service.synthesize(body.text, body.provider, body.voice, api_key=keys.get(body.provider))
+        out = tts_service.synthesize(
+            body.text, body.provider, body.voice,
+            api_key=keys.get(body.provider), language=body.language,
+        )
     except Exception as e:
         return Response(content=str(e), status_code=400, media_type="text/plain")
     return Response(

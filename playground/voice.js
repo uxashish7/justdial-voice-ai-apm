@@ -368,9 +368,10 @@ function finishTurn(lat, mode) {
 // ---- TTS synth + Web Audio queue playback ----
 async function synth(text) {
   try {
+    const lang = ($("asrLang") && $("asrLang").value) || loadSavedCfg().asr_language || "en";
     const r = await fetch(BASE + "/tts", {
       method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ text, provider: $("tts").value, voice: $("voice").value }),
+      body: JSON.stringify({ text, provider: $("tts").value, voice: $("voice").value, language: lang }),
     });
     if (!r.ok) return null;
     const ms = Number(r.headers.get("X-TTS-Ms") || 0);
