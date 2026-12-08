@@ -569,6 +569,154 @@ def _run_live_ws_probes(
     return results
 
 
+_SPEECH_UTTERANCES = [
+    ("en_jd", "en", "JD Verified annual package costs ₹12,000 per year."),
+    ("hi_jd", "hi", "नमस्ते, मुझे पुणे में 3 kW सोलर पैनल का ₹58,000 वाला रेट चाहिए।"),
+]
+_ASR_BENCH_PROVIDERS = ["elevenlabs", "deepgram", "openai", "gemini"]
+_TTS_BENCH_PROVIDERS = [
+    ("elevenlabs", "Anika (Indian)"),
+    ("deepgram", "aura-2-asteria-en"),
+    ("cartesia", "Tessa (Cartesia)"),
+    ("openai", "nova"),
+    ("gemini", "Kore"),
+]
+_SPEECH_SECTION_HEADING = "## 4. Multi-Provider ASR & TTS Latency Benchmark"
+
+
+def _run_speech_provider_bench(keys_map: dict[str, str], *, dry_run: bool = False) -> dict[str, Any]:
+    """Benchmark configured ASR & TTS providers on English and Hindi speech."""
+    from app import audio
+    from app.asr import service as asr_service
+    from app.tts import service as tts_service
+
+    tts_rows: list[dict[str, Any]] = []
+    asr_rows: list[dict[str, Any]] = []
+    ref_wavs: dict[str, tuple[str, bytes]] = {}
+
+    if not dry_run:
+        ref_prov = next((p for p in ("elevenlabs", "openai", "gemini") if keys_map.get(p)), None)
+        if ref_prov:
+            ref_voice = dict(_TTS_BENCH_PROVIDERS)[ref_prov]
+            for uid, lang, text in _SPEECH_UTTERANCES:
+                try:
+                    res = tts_service.synthesize(
+                        text, provider=ref_prov, voice=ref_voice, api_key=keys_map[ref_prov], language=lang
+                    )
+                    ref_wavs[uid] = (lang, audio.to_wav(res["audio"]))
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[speech_bench] reference WAV synth failed ({uid}): {exc}", file=sys.stderr)
+
+    for prov in _ASR_BENCH_PROVIDERS:
+        key = keys_map.get(prov, "")
+        for uid, lang, _text in _SPEECH_UTTERANCES:
+            if dry_run:
+                asr_rows.append({"provider": prov, "utterance": uid, "language": lang, "asr_ms": 0.0, "transcript": "", "status": "dry-run", "error": None})
+                continue
+            if not key:
+                asr_rows.append({"provider": prov, "utterance": uid, "language": lang, "asr_ms": None, "transcript": "", "status": "skipped (no key)", "error": None})
+                continue
+            if uid not in ref_wavs:
+                asr_rows.append({"provider": prov, "utterance": uid, "language": lang, "asr_ms": None, "transcript": "", "status": "skipped (no ref audio)", "error": None})
+                continue
+            _, wav_bytes = ref_wavs[uid]
+            try:
+                out = asr_service.transcribe(wav_bytes, provider=prov, api_key=key, language=lang)
+                asr_rows.append({
+                    "provider": prov,
+                    "utterance": uid,
+                    "language": lang,
+                    "asr_ms": out["asr_ms"],
+                    "transcript": out["text"],
+                    "status": "ok",
+                    "error": None,
+                })
+            except Exception as exc:  # noqa: BLE001
+                asr_rows.append({"provider": prov, "utterance": uid, "language": lang, "asr_ms": None, "transcript": "", "status": "error", "error": str(exc)[:180]})
+
+    for prov, voice in _TTS_BENCH_PROVIDERS:
+        key = keys_map.get(prov, "")
+        for uid, lang, text in _SPEECH_UTTERANCES:
+            if dry_run:
+                tts_rows.append({"provider": prov, "voice": voice, "utterance": uid, "language": lang, "tts_ms": 0.0, "audio_bytes": 0, "status": "dry-run", "error": None})
+                continue
+            if not key:
+                tts_rows.append({"provider": prov, "voice": voice, "utterance": uid, "language": lang, "tts_ms": None, "audio_bytes": 0, "status": "skipped (no key)", "error": None})
+                continue
+            try:
+                out = tts_service.synthesize(text, provider=prov, voice=voice, api_key=key, language=lang)
+                tts_rows.append({
+                    "provider": prov,
+                    "voice": out["voice"],
+                    "utterance": uid,
+                    "language": lang,
+                    "tts_ms": out["tts_ms"],
+                    "audio_bytes": len(out["audio"]),
+                    "status": "ok",
+                    "error": None,
+                })
+            except Exception as exc:  # noqa: BLE001
+                tts_rows.append({"provider": prov, "voice": voice, "utterance": uid, "language": lang, "tts_ms": None, "audio_bytes": 0, "status": "error", "error": str(exc)[:180]})
+
+    return {
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "asr": asr_rows,
+        "tts": tts_rows,
+    }
+
+
+def _render_speech_bench_md(speech_bench: dict[str, Any]) -> str:
+    """Render Markdown tables for Multi-Provider ASR & TTS benchmarks."""
+    lines = [
+        _SPEECH_SECTION_HEADING,
+        "",
+        f"- **Timestamp (UTC):** `{speech_bench.get('timestamp_utc', 'n/a')}` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)",
+        "",
+        "### ASR Latency Comparison",
+        "",
+        "| Provider | Utterance | Language | Latency (ms) | Status | Transcript Preview |",
+        "| :--- | :--- | :--- | ---: | :--- | :--- |",
+    ]
+    for r in speech_bench.get("asr") or []:
+        lat = f"{r['asr_ms']:.2f}" if r.get("asr_ms") is not None else "-"
+        prev = " ".join((r.get("transcript") or r.get("error") or "-").replace("|", "/").split())
+        if len(prev) > 64:
+            prev = prev[:61] + "..."
+        lines.append(f"| `{r['provider']}` | `{r['utterance']}` | `{r['language']}` | {lat} | {r['status']} | {prev} |")
+
+    lines.extend([
+        "",
+        "### TTS Latency Comparison",
+        "",
+        "| Provider | Voice | Utterance | Language | Latency (ms) | Audio Bytes | Status |",
+        "| :--- | :--- | :--- | :--- | ---: | ---: | :--- |",
+    ])
+    for r in speech_bench.get("tts") or []:
+        lat = f"{r['tts_ms']:.2f}" if r.get("tts_ms") is not None else "-"
+        sz = f"{r['audio_bytes']:,}" if r.get("audio_bytes") else "-"
+        lines.append(f"| `{r['provider']}` | `{r['voice']}` | `{r['utterance']}` | `{r['language']}` | {lat} | {sz} | {r['status']} |")
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _upsert_speech_section_in_md(md_path: Path, section_md: str) -> None:
+    """Update or append Section 4 in an existing benchmark report without overwriting Sections 1-3."""
+    if not md_path.exists():
+        md_path.write_text("# Justdial Voice AI — Evaluation & Benchmark Report\n\n" + section_md, encoding="utf-8")
+        return
+    existing = md_path.read_text(encoding="utf-8")
+    idx = existing.find(_SPEECH_SECTION_HEADING)
+    if idx != -1:
+        rest = existing[idx + len(_SPEECH_SECTION_HEADING) :]
+        m = re.search(r"\n## \d+\.", rest)
+        tail = rest[m.start() :] if m else ""
+        updated = existing[:idx].rstrip() + "\n\n" + section_md.rstrip() + ("\n" + tail.lstrip() if tail else "\n")
+    else:
+        updated = existing.rstrip() + "\n\n---\n\n" + section_md
+    md_path.write_text(updated, encoding="utf-8")
+
+
 def summarize_mode(records: list[dict[str, Any]]) -> dict[str, Any]:
     n = len(records) or 1
     ok_recs = [r for r in records if not r.get("error")]
@@ -733,6 +881,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"p50 TTFA `{percentile(ttfa_vals, 0.50)} ms`, p95 TTFA `{percentile(ttfa_vals, 0.95)} ms` (measured from `audio_end` to first 24 kHz audio chunk).",
         ])
 
+    if report.get("speech_bench"):
+        lines.extend(["", _render_speech_bench_md(report["speech_bench"]).rstrip()])
+
     failures = []
     rag_notes = []
     for m_name, recs in report["results"].items():
@@ -773,9 +924,37 @@ def main() -> int:
     ap.add_argument("--judge", dest="judge", action="store_true", default=None, help="Enable LLM judge.")
     ap.add_argument("--no-judge", dest="judge", action="store_false", help="Disable LLM judge.")
     ap.add_argument("--live-ws", action="store_true", help="Also run 4 spoken 16 kHz PCM /ws/live probes.")
+    ap.add_argument("--speech-bench", action="store_true", help="Benchmark configured ASR & TTS providers.")
+    ap.add_argument("--speech-only", action="store_true", help="Run only the ASR/TTS provider benchmark and upsert Section 4.")
     ap.add_argument("--out-md", default=str(_DEFAULT_MD))
     ap.add_argument("--out-json", default=str(_DEFAULT_JSON))
     args = ap.parse_args()
+
+    keys_map = {
+        "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
+        "openai": os.getenv("OPENAI_API_KEY", "").strip(),
+        "elevenlabs": os.getenv("ELEVENLABS_API_KEY", "").strip(),
+        "deepgram": os.getenv("DEEPGRAM_API_KEY", "").strip(),
+        "cartesia": os.getenv("CARTESIA_API_KEY", "").strip(),
+    }
+    if args.speech_only:
+        speech_bench = _run_speech_provider_bench(keys_map, dry_run=args.dry_run)
+        section_md = _render_speech_bench_md(speech_bench)
+        if not args.dry_run:
+            _upsert_speech_section_in_md(Path(args.out_md), section_md)
+            out_json = Path(args.out_json)
+            if out_json.exists():
+                try:
+                    prev = json.loads(out_json.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    prev = {}
+            else:
+                prev = {}
+            prev["speech_bench"] = speech_bench
+            out_json.parent.mkdir(parents=True, exist_ok=True)
+            out_json.write_text(json.dumps(prev, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(section_md)
+        return 0
 
     dataset = json.loads(_DATASET_PATH.read_text(encoding="utf-8"))
     if args.quick:
@@ -912,6 +1091,12 @@ def main() -> int:
             use_testclient=(args.base_url is None),
         )
 
+    speech_bench = (
+        _run_speech_provider_bench(keys_map, dry_run=args.dry_run)
+        if args.speech_bench
+        else None
+    )
+
     spec = registry.get_model(args.model)
     summary = {m: summarize_mode(recs) for m, recs in results.items()}
     report = {
@@ -926,6 +1111,7 @@ def main() -> int:
         "summary": summary,
         "cache_benchmark": cache_bench,
         "live_ws": live_ws_res,
+        "speech_bench": speech_bench,
         "results": results,
     }
 

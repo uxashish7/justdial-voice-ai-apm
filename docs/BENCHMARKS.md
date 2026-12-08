@@ -78,3 +78,37 @@ This report documents the empirical performance, accuracy, unit-economics, cachi
 | **Voice Latency (TTFA)** | `~2.8s` LLM TTFT + sentence TTS (`~0.5–1.5s` ElevenLabs/Gemini Flash-Lite TTS) | **Sub-second S2S:** `418.67 ms – 1151.63 ms` TTFA (`886.39 ms` p50) |
 | **Hinglish & `₹` Speech Polish** | Deterministic `normalize_for_speech()` converts `₹6,000/mo` → `"छह हज़ार रुपये प्रति माह"` via Indian voices (`Monika`, `Anika`, `Rivan`) | Good Devanagari ASR & natural prosody, but numeric/currency verbalization relies on model speech behavior rather than custom regex normalization |
 | **Tool & Cost Predictability** | Tight deterministic prompt control, per-stage telemetry (`ASR / RAG / LLM / Tool / TTS`), low `₹7.71 / 1k turns` LLM cost | Native audio-to-audio turn-taking & seamless barge-in; higher per-minute audio token cost; ideal for real-time consumer voice UX |
+
+---
+
+## 4. Multi-Provider ASR & TTS Latency Benchmark
+
+- **Timestamp (UTC):** `2026-12-08 21:06:36 UTC` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)
+
+### ASR Latency Comparison
+
+| Provider | Utterance | Language | Latency (ms) | Status | Transcript Preview |
+| :--- | :--- | :--- | ---: | :--- | :--- |
+| `elevenlabs` | `en_jd` | `en` | 1526.74 | ok | JD Verified Annual Package costs 12,000 rupees per year. |
+| `elevenlabs` | `hi_jd` | `hi` | 1248.11 | ok | नमस्ते, मुझे पुणे में तीन kilowatt solar panel का 58,000 रुपय... |
+| `deepgram` | `en_jd` | `en` | - | skipped (no key) | - |
+| `deepgram` | `hi_jd` | `hi` | - | skipped (no key) | - |
+| `openai` | `en_jd` | `en` | - | error | OpenAI ASR error 429: { "error": { "message": "Yo... |
+| `openai` | `hi_jd` | `hi` | - | error | OpenAI ASR error 429: { "error": { "message": "Yo... |
+| `gemini` | `en_jd` | `en` | 8606.54 | ok | Zedi verified annual package cost 12,000 rupees per year. |
+| `gemini` | `hi_jd` | `hi` | 9690.63 | ok | नमस्ते मुझे पुणे में 3 किलोवाट सोलर पैनल का ₹58000 वाला रेट च... |
+
+### TTS Latency Comparison
+
+| Provider | Voice | Utterance | Language | Latency (ms) | Audio Bytes | Status |
+| :--- | :--- | :--- | :--- | ---: | ---: | :--- |
+| `elevenlabs` | `Anika (Indian)` | `en_jd` | `en` | 490.97 | 62,736 | ok |
+| `elevenlabs` | `Anika (Indian)` | `hi_jd` | `hi` | 468.86 | 85,724 | ok |
+| `deepgram` | `aura-2-asteria-en` | `en_jd` | `en` | - | - | skipped (no key) |
+| `deepgram` | `aura-2-asteria-en` | `hi_jd` | `hi` | - | - | skipped (no key) |
+| `cartesia` | `Tessa (Cartesia)` | `en_jd` | `en` | - | - | skipped (no key) |
+| `cartesia` | `Tessa (Cartesia)` | `hi_jd` | `hi` | - | - | skipped (no key) |
+| `openai` | `nova` | `en_jd` | `en` | - | - | error |
+| `openai` | `nova` | `hi_jd` | `hi` | - | - | error |
+| `gemini` | `Kore` | `en_jd` | `en` | 4144.17 | 43,820 | ok |
+| `gemini` | `Kore` | `hi_jd` | `hi` | 3598.64 | 48,044 | ok |
