@@ -1,8 +1,8 @@
-"""Twilio Limited-Trial Voice Bridge (<Gather input="speech"> + <Play>).
+"""Vobiz Voice Bridge (<Gather inputType="speech"> + <Play> / <Speak>).
 
-Supports both inbound webhook calls (GET/POST /telephony/twiml) and outbound
-"Call me now" callbacks (POST /telephony/call) while maintaining Strict BYO-Key
-isolation via short-lived call tokens stored only in server RAM (180s TTL).
+Supports both inbound webhook calls (GET/POST /telephony/answer) and outbound
+"Call me now" callbacks (POST /telephony/call) via Vobiz REST API while keeping
+Strict BYO-Key isolation through short-lived in-memory call tokens (900s TTL).
 """
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from app import config
 from app.llm.orchestrator import ChatRequest, run_batch
 from app.llm.providers.base import SharedAsyncClient
 from app.tools import cart_store, jd_ops_store
@@ -31,7 +30,7 @@ from app.tts import service as tts_service
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/telephony", tags=["telephony"])
 
-TWILIO_MODE = (os.getenv("TWILIO_MODE", "gather") or "gather").strip() or "gather"
+VOBIZ_MODE = "gather"
 _TTL_SEC = 900.0  # 15 minutes
 _GATHER_TIMEOUT_SEC = 14.0
 _MAX_POLL_ATTEMPTS = 15
@@ -40,7 +39,8 @@ _HTTP = SharedAsyncClient(httpx.Timeout(30.0, connect=10.0))
 
 _LOCK = threading.Lock()
 _CALL_CONTEXTS: dict[str, tuple[float, dict[str, Any]]] = {}
-_CALLSID_TO_TOKEN: dict[str, tuple[float, str]] = {}
+_CALLID_TO_TOKEN: dict[str, tuple[float, str]] = {}
+_SID_ALIASES: dict[str, tuple[float, str]] = {}
 _AUDIO_CLIPS: dict[str, tuple[float, bytes]] = {}
 _CALL_LOGS: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _TURN_STATES: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -105,7 +105,7 @@ _PHONE_RULES = (
     "You are on a live phone call. Answer concisely in 1 to 2 natural spoken sentences with zero markdown. "
     "Use retrieved Justdial RAG knowledge and read-only tools immediately. Before executing any write tool "
     "(add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
-    "ask the caller for their 4-digit demo PIN (1234) and call verify_caller_pin first."
+    "ask the caller for their 4-digit demo PIN and call verify_caller_pin first."
 )
 
 
@@ -140,23 +140,43 @@ def _get_ctx(token: str | None, refresh: bool = False) -> dict[str, Any]:
         return dict(item[1])
 
 
-def _bind_call_sid(call_sid: str, token: str) -> None:
-    if not call_sid or not token:
+def _bind_call_id(call_id: str, token: str) -> None:
+    if not call_id or not token:
         return
     now = time.time()
     with _LOCK:
-        _prune(_CALLSID_TO_TOKEN, now)
-        _CALLSID_TO_TOKEN[call_sid] = (now + _TTL_SEC * 3, token)
+        _prune(_CALLID_TO_TOKEN, now)
+        _CALLID_TO_TOKEN[call_id] = (now + _TTL_SEC * 3, token)
 
 
-def _token_for_call_sid(call_sid: str) -> str | None:
-    if not call_sid:
+def _token_for_call_id(call_id: str) -> str | None:
+    if not call_id:
         return None
     now = time.time()
     with _LOCK:
-        _prune(_CALLSID_TO_TOKEN, now)
-        item = _CALLSID_TO_TOKEN.get(call_sid)
+        _prune(_CALLID_TO_TOKEN, now)
+        item = _CALLID_TO_TOKEN.get(call_id)
         return item[1] if item else None
+
+
+def _alias_sid(alias_id: str, canonical_id: str) -> None:
+    if not alias_id or not canonical_id or alias_id == canonical_id:
+        return
+    now = time.time()
+    with _LOCK:
+        _prune(_SID_ALIASES, now)
+        _SID_ALIASES[alias_id] = (now + _TTL_SEC * 3, canonical_id)
+
+
+def _resolve_sid(sid: str) -> str:
+    s = (sid or "").strip()
+    if not s:
+        return ""
+    now = time.time()
+    with _LOCK:
+        _prune(_SID_ALIASES, now)
+        item = _SID_ALIASES.get(s)
+        return item[1] if item else s
 
 
 def _put_clip(audio_bytes: bytes) -> str:
@@ -176,22 +196,26 @@ def _get_clip(clip_id: str) -> bytes | None:
         return item[1] if item else None
 
 
-def _append_call_log(call_sid: str, entry: dict[str, Any]) -> None:
-    if not call_sid:
+def _append_call_log(call_id: str, entry: dict[str, Any]) -> None:
+    canon = _resolve_sid(call_id)
+    if not canon:
         return
     now = time.time()
     with _LOCK:
         _prune(_CALL_LOGS, now)
-        prev = list(_CALL_LOGS.get(call_sid, (0.0, []))[1])
+        prev = list(_CALL_LOGS.get(canon, (0.0, []))[1])
         prev.append(entry)
-        _CALL_LOGS[call_sid] = (now + _TTL_SEC * 5, prev)
+        _CALL_LOGS[canon] = (now + _TTL_SEC * 5, prev)
 
 
-def _get_call_log(call_sid: str) -> list[dict[str, Any]]:
+def _get_call_log(call_id: str) -> list[dict[str, Any]]:
+    canon = _resolve_sid(call_id)
+    if not canon:
+        return []
     now = time.time()
     with _LOCK:
         _prune(_CALL_LOGS, now)
-        item = _CALL_LOGS.get(call_sid)
+        item = _CALL_LOGS.get(canon)
         return list(item[1]) if item else []
 
 
@@ -221,12 +245,12 @@ def _mask_phone(num: str) -> str:
     return s[:4] + ("*" * (len(s) - 7)) + s[-3:]
 
 
-def _twilio_creds(request: Request | None = None) -> tuple[str, str, str]:
+def _vobiz_creds(request: Request | None = None) -> tuple[str, str, str]:
     hdrs = request.headers if request is not None else {}
-    sid = (hdrs.get("x-twilio-sid") or os.getenv("TWILIO_ACCOUNT_SID") or "").strip()
-    tok = (hdrs.get("x-twilio-token") or os.getenv("TWILIO_AUTH_TOKEN") or "").strip()
-    frm = (hdrs.get("x-twilio-from") or os.getenv("TWILIO_PHONE_NUMBER") or "").strip()
-    return sid, tok, frm
+    aid = (hdrs.get("x-vobiz-auth-id") or os.getenv("VOBIZ_AUTH_ID") or "").strip()
+    tok = (hdrs.get("x-vobiz-auth-token") or os.getenv("VOBIZ_AUTH_TOKEN") or "").strip()
+    frm = (hdrs.get("x-vobiz-from") or os.getenv("VOBIZ_PHONE_NUMBER") or "").strip()
+    return aid, tok, frm
 
 
 def _resolve_call_keys(request: Request, ctx: dict[str, Any]) -> dict[str, str]:
@@ -254,7 +278,27 @@ def _gather_lang(ctx: dict[str, Any]) -> str:
     return "en-IN"
 
 
-async def _play_or_say_twiml(
+async def _webhook_params(request: Request) -> dict[str, str]:
+    out = {k: str(v) for k, v in request.query_params.items()}
+    if request.method == "POST":
+        ct = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ct:
+            try:
+                data = await request.json()
+                if isinstance(data, dict):
+                    out.update({k: str(v) for k, v in data.items() if v is not None})
+            except Exception:
+                pass
+        else:
+            try:
+                form = await request.form()
+                out.update({k: str(v) for k, v in form.items()})
+            except Exception:
+                pass
+    return out
+
+
+async def _play_or_speak_xml(
     text: str,
     *,
     base_url: str,
@@ -285,19 +329,20 @@ async def _play_or_say_twiml(
                 return f"<Play>{play_url}</Play>"
         except Exception:
             continue
-    return f'<Say language="en-IN">{_xml_esc(text)}</Say>'
+    return f'<Speak voice="WOMAN" language="en-IN">{_xml_esc(text)}</Speak>'
 
 
-def _gather_xml(inner_twiml: str, gather_url: str, gather_lang: str) -> str:
+def _gather_xml(inner_xml: str, gather_url: str, gather_lang: str) -> str:
     fallback = "I did not catch that. Thank you for calling Justdial Voice AI. Goodbye."
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         "<Response>"
-        f'<Gather input="speech" action="{_xml_esc(gather_url)}" method="POST" '
-        f'language="{_xml_esc(gather_lang)}" speechTimeout="auto" bargeIn="true">'
-        f"{inner_twiml}"
+        f'<Gather action="{_xml_esc(gather_url)}" method="POST" inputType="speech" '
+        f'speechModel="default" language="{_xml_esc(gather_lang)}" '
+        f'executionTimeout="30" speechEndTimeout="auto">'
+        f"{inner_xml}"
         "</Gather>"
-        f'<Say language="en-IN">{_xml_esc(fallback)}</Say>'
+        f'<Speak voice="WOMAN" language="en-IN">{_xml_esc(fallback)}</Speak>'
         "</Response>"
     )
 
@@ -306,9 +351,11 @@ def _snag_xml(gather_url: str, gather_lang: str, msg: str = "Sorry, I hit a quic
     return _xml_resp(
         '<?xml version="1.0" encoding="UTF-8"?>'
         "<Response>"
-        f'<Say language="en-IN">{_xml_esc(msg)}</Say>'
-        f'<Gather input="speech" action="{_xml_esc(gather_url)}" method="POST" '
-        f'language="{_xml_esc(gather_lang)}" speechTimeout="auto" bargeIn="true" />'
+        f'<Gather action="{_xml_esc(gather_url)}" method="POST" inputType="speech" '
+        f'speechModel="default" language="{_xml_esc(gather_lang)}" '
+        f'executionTimeout="30" speechEndTimeout="auto">'
+        f'<Speak voice="WOMAN" language="en-IN">{_xml_esc(msg)}</Speak>'
+        "</Gather>"
         "</Response>"
     )
 
@@ -330,7 +377,7 @@ def _poll_xml(poll_url: str) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         "<Response>"
-        '<Pause length="1"/>'
+        '<Wait length="1"/>'
         f'<Redirect method="POST">{_xml_esc(poll_url)}</Redirect>'
         "</Response>"
     )
@@ -359,10 +406,12 @@ def _xml_resp(xml_body: str) -> Response:
 
 @router.get("/status")
 def telephony_status(request: Request) -> dict[str, Any]:
-    sid, tok, frm = _twilio_creds(request)
+    aid, tok, frm = _vobiz_creds(request)
     return {
-        "configured": bool(sid and tok and frm),
-        "mode": (os.getenv("TWILIO_MODE", TWILIO_MODE) or "gather").strip(),
+        "provider": "vobiz",
+        "configured": bool(aid and tok and frm),
+        "mode": VOBIZ_MODE,
+        "phone_number": frm,
         "phone_number_masked": _mask_phone(frm),
         "gemini_env_ready": bool(os.getenv("GEMINI_API_KEY")),
         "demo_pin": (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip(),
@@ -380,22 +429,26 @@ def telephony_audio(clip_id: str, request: Request) -> Response:
     return Response(content=clip, media_type="audio/mpeg", headers=hdrs)
 
 
-@router.api_route("/twiml", methods=["GET", "POST"])
-async def telephony_twiml(request: Request) -> Response:
+@router.api_route("/answer", methods=["GET", "POST"])
+async def telephony_answer(request: Request) -> Response:
     base_url = _public_base(request)
     call_token = ""
     gather_lang = "en-IN"
     try:
-        call_token = request.query_params.get("call_token") or ""
-        call_sid = request.query_params.get("CallSid") or ""
-        if request.method == "POST":
-            form = await request.form()
-            call_sid = str(form.get("CallSid") or call_sid or "")
-            call_token = call_token or str(form.get("call_token") or "")
-        if not call_token and call_sid:
-            call_token = _token_for_call_sid(call_sid) or ""
-        if call_sid and call_token:
-            _bind_call_sid(call_sid, call_token)
+        params = await _webhook_params(request)
+        call_token = params.get("call_token") or ""
+        call_uuid = params.get("CallUUID") or params.get("ALegUUID") or params.get("RequestUUID") or ""
+        req_uuid = params.get("RequestUUID") or ""
+        if call_uuid and req_uuid:
+            _alias_sid(req_uuid, call_uuid)
+            _alias_sid(call_uuid, call_uuid)
+        if not call_token:
+            call_token = _token_for_call_id(call_uuid) or _token_for_call_id(req_uuid) or ""
+        if call_token:
+            if call_uuid:
+                _bind_call_id(call_uuid, call_token)
+            if req_uuid:
+                _bind_call_id(req_uuid, call_token)
 
         ctx = _get_ctx(call_token, refresh=True)
         keys = _resolve_call_keys(request, ctx)
@@ -413,18 +466,18 @@ async def telephony_twiml(request: Request) -> Response:
                 "Ask me about Justdial packages, KYC support, or local quotes."
             )
 
-        inner = await _play_or_say_twiml(
+        inner = await _play_or_speak_xml(
             greeting, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
         )
         return _xml_resp(_gather_xml(inner, _build_gather_url(base_url, call_token), gather_lang))
     except Exception:
-        logger.exception("Unhandled error in /telephony/twiml")
+        logger.exception("Unhandled error in /telephony/answer")
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
 
 
 async def _process_gather_turn(
     turn_id: str,
-    call_sid: str,
+    canon_sid: str,
     speech: str,
     req: ChatRequest,
     base_url: str,
@@ -440,16 +493,16 @@ async def _process_gather_turn(
             err_msg = res.get("error")
             if not txt:
                 txt = f"Sorry, I ran into an issue: {err_msg}" if err_msg else "Sorry, could you repeat your question?"
-            twiml_inner = await _play_or_say_twiml(
+            inner_xml = await _play_or_speak_xml(
                 txt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
             )
-            return {**res, "_reply_text": txt}, twiml_inner
+            return {**res, "_reply_text": txt}, inner_xml
 
         result, inner = await asyncio.wait_for(_work(), timeout=_GATHER_TIMEOUT_SEC)
         reply_text = result["_reply_text"]
         err = result.get("error")
         tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
-        _append_call_log(call_sid, {
+        _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
             "speech": speech,
             "reply": reply_text,
@@ -459,8 +512,8 @@ async def _process_gather_turn(
         })
         _put_turn(turn_id, {"status": "done", "inner": inner, "gather_lang": gather_lang})
     except asyncio.TimeoutError:
-        logger.warning("Background telephony turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, call_sid)
-        _append_call_log(call_sid, {
+        logger.warning("Background Vobiz turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, canon_sid)
+        _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
             "speech": speech,
             "reply": "(timed out — asked caller to repeat)",
@@ -470,22 +523,32 @@ async def _process_gather_turn(
         })
         _put_turn(turn_id, {"status": "error", "gather_lang": gather_lang})
     except Exception:
-        logger.exception("Unhandled error in background telephony turn %s", turn_id)
+        logger.exception("Unhandled error in background Vobiz turn %s", turn_id)
         _put_turn(turn_id, {"status": "error", "gather_lang": gather_lang})
 
 
-@router.post("/gather")
+@router.api_route("/gather", methods=["GET", "POST"])
 async def telephony_gather(request: Request) -> Response:
     base_url = _public_base(request)
     call_token = ""
     gather_lang = "en-IN"
     try:
-        form = await request.form()
-        call_sid = str(form.get("CallSid") or request.query_params.get("CallSid") or "demo").strip()
-        speech = str(form.get("SpeechResult") or "").strip()
-        call_token = request.query_params.get("call_token") or _token_for_call_sid(call_sid) or ""
-        if call_sid and call_token:
-            _bind_call_sid(call_sid, call_token)
+        params = await _webhook_params(request)
+        raw_uuid = (params.get("CallUUID") or params.get("RequestUUID") or "demo").strip()
+        req_uuid = (params.get("RequestUUID") or "").strip()
+        if raw_uuid and req_uuid:
+            _alias_sid(req_uuid, raw_uuid)
+        canon_sid = _resolve_sid(raw_uuid) or raw_uuid
+
+        speech = (params.get("Speech") or params.get("Digits") or "").strip()
+        call_token = (
+            params.get("call_token")
+            or _token_for_call_id(canon_sid)
+            or _token_for_call_id(req_uuid)
+            or ""
+        )
+        if canon_sid and call_token:
+            _bind_call_id(canon_sid, call_token)
 
         ctx = _get_ctx(call_token, refresh=True)
         keys = _resolve_call_keys(request, ctx)
@@ -494,7 +557,7 @@ async def telephony_gather(request: Request) -> Response:
 
         if not speech:
             reprompt = "I didn't catch that, please go ahead."
-            inner = await _play_or_say_twiml(
+            inner = await _play_or_speak_xml(
                 reprompt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
             )
             return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
@@ -508,7 +571,7 @@ async def telephony_gather(request: Request) -> Response:
         if "verify_caller_pin" not in enabled_tools:
             enabled_tools.append("verify_caller_pin")
 
-        session_id = f"tel-{call_sid}"
+        session_id = f"tel-{canon_sid}"
         req = ChatRequest(
             session_id=session_id,
             message=speech,
@@ -530,13 +593,12 @@ async def telephony_gather(request: Request) -> Response:
         turn_id = secrets.token_urlsafe(12)
         _put_turn(turn_id, {"status": "pending", "gather_lang": gather_lang})
         task = asyncio.create_task(
-            _process_gather_turn(turn_id, call_sid, speech, req, base_url, keys, ctx, gather_lang)
+            _process_gather_turn(turn_id, canon_sid, speech, req, base_url, keys, ctx, gather_lang)
         )
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
 
-        poll_url = _build_poll_url(base_url, turn_id, call_token, 1)
-        return _xml_resp(_poll_xml(poll_url))
+        return _xml_resp(_poll_xml(_build_poll_url(base_url, turn_id, call_token, 1)))
     except Exception:
         logger.exception("Unhandled error in /telephony/gather")
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
@@ -571,8 +633,7 @@ async def telephony_poll(request: Request) -> Response:
         if attempt >= _MAX_POLL_ATTEMPTS:
             return _snag_xml(gather_url, turn_lang, "Sorry, that took too long. Please try asking again.")
 
-        next_poll_url = _build_poll_url(base_url, turn_id, call_token, attempt + 1)
-        return _xml_resp(_poll_xml(next_poll_url))
+        return _xml_resp(_poll_xml(_build_poll_url(base_url, turn_id, call_token, attempt + 1)))
     except Exception:
         logger.exception("Unhandled error in /telephony/poll")
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
@@ -590,11 +651,11 @@ class CallBody(BaseModel):
 
 @router.post("/call")
 async def telephony_call(body: CallBody, request: Request):
-    sid, tok, frm = _twilio_creds(request)
-    if not (sid and tok and frm):
+    aid, tok, frm = _vobiz_creds(request)
+    if not (aid and tok and frm):
         return JSONResponse(
             status_code=400,
-            content={"error": "Twilio is not configured. Set TWILIO_* env vars or add Twilio credentials in API keys."},
+            content={"error": "Vobiz is not configured. Set VOBIZ_* env vars or add Vobiz credentials in API keys."},
         )
 
     to_num = re.sub(r"[\s()-]+", "", body.to_number.strip())
@@ -619,50 +680,62 @@ async def telephony_call(body: CallBody, request: Request):
         "asr_language": body.asr_language or preset["asr_language"],
     })
 
-    twiml_url = f"{_public_base(request)}/telephony/twiml?call_token={call_token}"
-    twilio_url = f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Calls.json"
+    answer_url = f"{_public_base(request)}/telephony/answer?{urlencode({'call_token': call_token})}"
+    vobiz_url = f"https://api.vobiz.ai/api/v1/Account/{aid}/Call/"
     client = _HTTP.get()
     try:
         r = await client.post(
-            twilio_url,
-            auth=(sid, tok),
-            data={"To": to_num, "From": frm, "Url": twiml_url},
+            vobiz_url,
+            headers={
+                "X-Auth-ID": aid,
+                "X-Auth-Token": tok,
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": frm,
+                "to": to_num,
+                "answer_url": answer_url,
+                "answer_method": "POST",
+            },
         )
     except httpx.HTTPError as e:
-        return JSONResponse(status_code=502, content={"error": f"Twilio request failed: {e}"})
+        return JSONResponse(status_code=502, content={"error": f"Vobiz request failed: {e}"})
 
     if r.status_code >= 400:
         try:
             err_json = r.json()
-            msg = err_json.get("message") or r.text[:300]
-            code = err_json.get("code")
+            msg = err_json.get("error") or err_json.get("message") or r.text[:300]
         except Exception:
-            msg, code = r.text[:300], None
-        hint = ""
-        if code == 21219 or "verified" in msg.lower():
-            hint = " (Twilio Trial accounts can only call verified numbers — add this number in Twilio Verified Caller IDs.)"
-        return JSONResponse(status_code=400, content={"error": f"Twilio error {r.status_code}: {msg}{hint}"})
+            msg = r.text[:300]
+        return JSONResponse(status_code=400, content={"error": f"Vobiz error {r.status_code}: {msg}"})
 
     data = r.json()
-    call_sid = str(data.get("sid") or "")
-    status = str(data.get("status") or "queued")
-    if call_sid:
-        _bind_call_sid(call_sid, call_token)
-    return {"call_sid": call_sid, "status": status, "to": to_num, "mode": TWILIO_MODE}
+    call_id = str(data.get("request_uuid") or data.get("call_uuid") or data.get("api_id") or "")
+    status = str(data.get("message") or "queued")
+    if call_id:
+        _bind_call_id(call_id, call_token)
+    return {
+        "call_sid": call_id,
+        "status": status,
+        "to": to_num,
+        "provider": "vobiz",
+        "mode": VOBIZ_MODE,
+    }
 
 
 @router.get("/call_log")
 def telephony_call_log(call_sid: str) -> dict[str, Any]:
-    sid = (call_sid or "").strip()
-    session_id = f"tel-{sid}" if sid else ""
+    raw_sid = (call_sid or "").strip()
+    canon_sid = _resolve_sid(raw_sid) or raw_sid
+    session_id = f"tel-{canon_sid}" if canon_sid else ""
     items = cart_store.get(session_id) if session_id else []
     leads = jd_ops_store.get_leads(session_id) if session_id else []
     tickets = jd_ops_store.get_tickets(session_id) if session_id else []
     return {
-        "call_sid": sid,
+        "call_sid": canon_sid,
         "session_id": session_id,
         "verified": jd_ops_store.is_phone_verified(session_id) if session_id else False,
-        "turns": _get_call_log(sid) if sid else [],
+        "turns": _get_call_log(canon_sid) if canon_sid else [],
         "cart": {
             "items": items,
             "monthly_total": sum(i["price_monthly"] * i["seats"] for i in items),

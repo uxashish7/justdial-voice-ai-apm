@@ -157,13 +157,13 @@
       <div id="voiceCart" class="cart-view"><em>empty</em></div>
       <div id="voiceOps" class="ops-view" style="margin-top:6px"><em>no leads/tickets</em></div>
 
-      <h3>Phone Hotline &amp; Callback (Twilio)</h3>
+      <h3>Phone Hotline &amp; Callback (Vobiz India)</h3>
       <div id="telCard" class="tel-card">
         <div class="tel-status">
           <span id="telBadge" class="pill pill-muted">checking...</span>
           <small id="telNumber"></small>
         </div>
-        <p class="hint" id="telHint">Use 'Call me now' for Indian +91 phones (no ISD needed; verify target +91 in Twilio Console). Demo PIN: <b id="telPin">1234</b>.</p>
+        <p class="hint" id="telHint">India DID via Vobiz (+91). Enter your +91 number for "Call me now" · Demo PIN: <b id="telPin">1234</b>.</p>
         <div class="tel-row">
           <input id="callTo" type="tel" autocomplete="tel" placeholder="+919XXXXXXXXX" aria-label="Phone number in E.164 format" />
           <button id="callNowBtn" type="button" class="btn btn-primary">Call me now</button>
@@ -182,9 +182,9 @@
       <label class="field"><span>OpenAI</span><input id="k_openai" type="password" placeholder="sk-..." /></label>
       <label class="field"><span>Gemini</span><input id="k_gemini" type="password" placeholder="AIza..." /></label>
       <label class="field"><span>ElevenLabs</span><input id="k_elevenlabs" type="password" placeholder="sk_... (optional; or use Browser ASR/TTS)" /></label>
-      <label class="field"><span>Twilio Account SID (optional)</span><input id="k_twilio_sid" type="password" placeholder="AC..." /></label>
-      <label class="field"><span>Twilio Auth Token (optional)</span><input id="k_twilio_token" type="password" placeholder="Twilio token" /></label>
-      <label class="field"><span>Twilio From Number (optional)</span><input id="k_twilio_from" type="tel" placeholder="+1..." /></label>
+      <label class="field"><span>Vobiz Auth ID (optional)</span><input id="k_vobiz_auth_id" type="password" placeholder="MA..." /></label>
+      <label class="field"><span>Vobiz Auth Token (optional)</span><input id="k_vobiz_auth_token" type="password" placeholder="Vobiz auth token" /></label>
+      <label class="field"><span>Vobiz Caller ID (optional)</span><input id="k_vobiz_from" type="tel" placeholder="+918064264631" /></label>
       <label class="field"><span>Backend URL</span><input id="apiBase" type="text" /></label>
       <div class="dialog-actions">
         <button value="cancel" class="btn btn-ghost">Close</button>

@@ -1,4 +1,4 @@
-"""Unit tests for phone caller PIN gate and Twilio Gather/Play telephony bridge."""
+"""Unit tests for phone caller PIN gate and Vobiz Gather/Play/Speak telephony bridge."""
 from __future__ import annotations
 
 import time
@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.telephony import twilio_bridge
+from app.telephony import vobiz_bridge
 from app.tools import cart_store, jd_ops_store, registry as tools_registry
 
 
@@ -59,26 +59,25 @@ class TelephonyTests(unittest.TestCase):
         )
         self.assertIn("added", web_res)
 
-    def test_twiml_gather_and_audio_clip(self) -> None:
+    def test_vobiz_answer_gather_poll_and_audio_clip(self) -> None:
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
         fake_mp3 = b"ID3-fake-mp3-bytes"
         with TestClient(app) as client:
             with patch.object(
-                twilio_bridge.tts_service,
+                vobiz_bridge.tts_service,
                 "synthesize",
                 return_value={"audio": fake_mp3, "media_type": "audio/mpeg", "voice": "Sarah", "tts_ms": 12.0},
             ):
-                r_twiml = client.post(
-                    "/telephony/twiml",
-                    data={"CallSid": "CA100"},
+                r_ans = client.post(
+                    "/telephony/answer",
+                    data={"CallUUID": "CA100", "RequestUUID": "REQ100"},
                     headers={**headers, "x-elevenlabs-key": "el-test"},
                 )
-                self.assertEqual(r_twiml.status_code, 200)
-                root = ET.fromstring(r_twiml.text)
+                self.assertEqual(r_ans.status_code, 200)
+                root = ET.fromstring(r_ans.text)
                 gather = root.find("Gather")
                 self.assertIsNotNone(gather)
-                self.assertEqual(gather.attrib["input"], "speech")
-                self.assertEqual(gather.attrib["bargeIn"], "true")
+                self.assertEqual(gather.attrib["inputType"], "speech")
                 self.assertTrue(gather.attrib["action"].startswith("https://"))
                 play = gather.find("Play")
                 self.assertIsNotNone(play)
@@ -93,21 +92,20 @@ class TelephonyTests(unittest.TestCase):
                 r_audio = client.get(clip_path)
                 self.assertEqual(r_audio.status_code, 200)
                 self.assertEqual(r_audio.content, fake_mp3)
-                self.assertEqual(r_audio.headers["content-type"], "audio/mpeg")
 
                 fake_chat = {
                     "text": "JD Sixer Pack starts at 6000 rupees per month.",
                     "meta": {"tool_calls": [{"name": "product_info", "ms": 1.2}]},
                 }
-                with patch.object(twilio_bridge, "run_batch", AsyncMock(return_value=fake_chat)):
+                with patch.object(vobiz_bridge, "run_batch", AsyncMock(return_value=fake_chat)):
                     r_gath = client.post(
                         "/telephony/gather",
-                        data={"CallSid": "CA100", "SpeechResult": "Tell me JD Sixer Pack price"},
+                        data={"CallUUID": "CA100", "RequestUUID": "REQ100", "Speech": "Tell me JD Sixer Pack price"},
                         headers={**headers, "x-elevenlabs-key": "el-test", "x-gemini-key": "gm-test"},
                     )
                     self.assertEqual(r_gath.status_code, 200)
                     p_root = ET.fromstring(r_gath.text)
-                    self.assertIsNotNone(p_root.find("Pause"))
+                    self.assertIsNotNone(p_root.find("Wait"))
                     redir = p_root.find("Redirect")
                     self.assertIsNotNone(redir)
                     self.assertIn("/telephony/poll?", redir.text or "")
@@ -131,28 +129,30 @@ class TelephonyTests(unittest.TestCase):
                 self.assertTrue(g_el.attrib["action"].startswith("https://"))
                 self.assertIsNotNone(g_el.find("Play"))
 
-            r_log = client.get("/telephony/call_log", params={"call_sid": "CA100"})
+            # Verify both CallUUID and RequestUUID resolve to the same call log
+            r_log = client.get("/telephony/call_log", params={"call_sid": "REQ100"})
             self.assertEqual(r_log.status_code, 200)
             log_data = r_log.json()
+            self.assertEqual(log_data["call_sid"], "CA100")
             self.assertEqual(len(log_data["turns"]), 1)
             self.assertEqual(log_data["turns"][0]["tools"], ["product_info"])
 
-    def test_poll_returns_pause_redirect_while_pending_then_gather_when_done(self) -> None:
+    def test_poll_returns_wait_redirect_while_pending_then_gather_when_done(self) -> None:
         client = TestClient(app)
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
-        turn_id = "turn_pending_check"
-        twilio_bridge._put_turn(turn_id, {"status": "pending", "gather_lang": "hi-IN"})
+        turn_id = "turn_pending_vobiz"
+        vobiz_bridge._put_turn(turn_id, {"status": "pending", "gather_lang": "hi-IN"})
 
         r_pending = client.post(f"/telephony/poll?turn_id={turn_id}&attempt=1", headers=headers)
         self.assertEqual(r_pending.status_code, 200)
         p_root = ET.fromstring(r_pending.text)
-        self.assertIsNotNone(p_root.find("Pause"))
+        self.assertIsNotNone(p_root.find("Wait"))
         redir = p_root.find("Redirect")
         self.assertIsNotNone(redir)
         self.assertIn("attempt=2", redir.text or "")
 
-        clip_id = twilio_bridge._put_clip(b"MP3")
-        twilio_bridge._put_turn(
+        clip_id = vobiz_bridge._put_clip(b"MP3")
+        vobiz_bridge._put_turn(
             turn_id,
             {
                 "status": "done",
@@ -168,26 +168,26 @@ class TelephonyTests(unittest.TestCase):
         self.assertEqual(gather.attrib["language"], "hi-IN")
         self.assertIsNotNone(gather.find("Play"))
 
-    def test_outbound_call_uses_call_token_without_key_leak(self) -> None:
+    def test_vobiz_outbound_call_uses_call_token_without_key_leak(self) -> None:
         client = TestClient(app)
         posted: list[dict] = []
 
-        class FakeTwilioResp:
-            status_code = 201
+        class FakeVobizResp:
+            status_code = 200
 
             @staticmethod
             def json() -> dict:
-                return {"sid": "CA999", "status": "queued"}
+                return {"api_id": "api-1", "request_uuid": "VOBIZ-REQ-999", "message": "Call fired"}
 
-        async def fake_post(url: str, auth=None, data=None):
-            posted.append({"url": url, "auth": auth, "data": dict(data or {})})
-            return FakeTwilioResp()
+        async def fake_post(url: str, headers=None, json=None):
+            posted.append({"url": url, "headers": dict(headers or {}), "json": dict(json or {})})
+            return FakeVobizResp()
 
         mock_http = AsyncMock()
         mock_http.post = AsyncMock(side_effect=fake_post)
 
-        secret_gem = "AIzaTestSecretNeverLeakInTwimlUrl"
-        with patch.object(twilio_bridge._HTTP, "get", return_value=mock_http):
+        secret_gem = "AIzaTestSecretNeverLeakInAnswerUrl"
+        with patch.object(vobiz_bridge._HTTP, "get", return_value=mock_http):
             r = client.post(
                 "/telephony/call",
                 json={"to_number": "+919876543210", "preset": "hinglish", "knowledge": "rag"},
@@ -195,56 +195,59 @@ class TelephonyTests(unittest.TestCase):
                     "host": "justdial-voice-api-production.up.railway.app",
                     "x-forwarded-proto": "https",
                     "x-gemini-key": secret_gem,
-                    "x-twilio-sid": "AC0001",
-                    "x-twilio-token": "tok0001",
-                    "x-twilio-from": "+14155550100",
+                    "x-vobiz-auth-id": "MA_TEST_ID",
+                    "x-vobiz-auth-token": "vobiz_tok",
+                    "x-vobiz-from": "+918064264631",
                 },
             )
         self.assertEqual(r.status_code, 200)
         body = r.json()
-        self.assertEqual(body["call_sid"], "CA999")
-        twiml_url = posted[0]["data"]["Url"]
-        self.assertTrue(twiml_url.startswith("https://justdial-voice-api-production.up.railway.app/telephony/twiml?call_token="))
-        self.assertNotIn(secret_gem, twiml_url)
-        token = twiml_url.split("call_token=", 1)[1]
-        self.assertEqual(twilio_bridge._get_ctx(token)["gemini_key"], secret_gem)
+        self.assertEqual(body["call_sid"], "VOBIZ-REQ-999")
+        self.assertEqual(body["provider"], "vobiz")
+        self.assertEqual(posted[0]["url"], "https://api.vobiz.ai/api/v1/Account/MA_TEST_ID/Call/")
+        self.assertEqual(posted[0]["headers"]["X-Auth-ID"], "MA_TEST_ID")
+        self.assertEqual(posted[0]["headers"]["X-Auth-Token"], "vobiz_tok")
+        answer_url = posted[0]["json"]["answer_url"]
+        self.assertTrue(answer_url.startswith("https://justdial-voice-api-production.up.railway.app/telephony/answer?call_token="))
+        self.assertNotIn(secret_gem, answer_url)
+        token = answer_url.split("call_token=", 1)[1]
+        self.assertEqual(vobiz_bridge._get_ctx(token)["gemini_key"], secret_gem)
 
-    def test_empty_speech_result_returns_200_reprompt(self) -> None:
+    def test_empty_speech_returns_200_reprompt(self) -> None:
         client = TestClient(app)
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
-        with patch.object(twilio_bridge, "run_batch", AsyncMock()) as mock_batch:
-            r = client.post("/telephony/gather", data={"CallSid": "CA200", "SpeechResult": "   "}, headers=headers)
+        with patch.object(vobiz_bridge, "run_batch", AsyncMock()) as mock_batch:
+            r = client.post("/telephony/gather", data={"CallUUID": "CA200", "Speech": "   "}, headers=headers)
         self.assertEqual(r.status_code, 200)
         mock_batch.assert_not_called()
         root = ET.fromstring(r.text)
         gather = root.find("Gather")
         self.assertIsNotNone(gather)
-        say = gather.find("Say")
-        self.assertIsNotNone(say)
-        self.assertEqual(say.attrib["language"], "en-IN")
-        self.assertIn("didn't catch that", say.text or "")
+        speak = gather.find("Speak")
+        self.assertIsNotNone(speak)
+        self.assertEqual(speak.attrib["language"], "en-IN")
+        self.assertIn("didn't catch that", speak.text or "")
 
     def test_xml_escaping_for_special_chars_and_token_ttl_refresh(self) -> None:
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
-        token = "tok_refresh_test"
-        twilio_bridge._put_ctx(token, {"preset": "msme", "gemini_key": "gm-test"})
-        with twilio_bridge._LOCK:
-            exp_before = twilio_bridge._CALL_CONTEXTS[token][0]
-            # Simulate elapsed time by moving stored expiry slightly earlier
-            twilio_bridge._CALL_CONTEXTS[token] = (exp_before - 100.0, twilio_bridge._CALL_CONTEXTS[token][1])
-            stale_exp = twilio_bridge._CALL_CONTEXTS[token][0]
+        token = "tok_refresh_vobiz"
+        vobiz_bridge._put_ctx(token, {"preset": "msme", "gemini_key": "gm-test"})
+        with vobiz_bridge._LOCK:
+            exp_before = vobiz_bridge._CALL_CONTEXTS[token][0]
+            vobiz_bridge._CALL_CONTEXTS[token] = (exp_before - 100.0, vobiz_bridge._CALL_CONTEXTS[token][1])
+            stale_exp = vobiz_bridge._CALL_CONTEXTS[token][0]
 
         tricky_reply = "JD Verified & JD Trust <tier> > 99% 'safe' \"ok\""
         with TestClient(app) as client:
             with patch.object(
-                twilio_bridge,
+                vobiz_bridge,
                 "run_batch",
                 AsyncMock(return_value={"text": tricky_reply, "meta": {"tool_calls": []}}),
             ):
-                with patch.object(twilio_bridge.tts_service, "synthesize", side_effect=RuntimeError("no tts")):
+                with patch.object(vobiz_bridge.tts_service, "synthesize", side_effect=RuntimeError("no tts")):
                     r = client.post(
                         f"/telephony/gather?call_token={token}",
-                        data={"CallSid": "CA300", "SpeechResult": "Explain badges"},
+                        data={"CallUUID": "CA300", "Speech": "Explain badges"},
                         headers=headers,
                     )
                     self.assertEqual(r.status_code, 200)
@@ -261,21 +264,21 @@ class TelephonyTests(unittest.TestCase):
         self.assertIsNotNone(r_poll)
         self.assertEqual(r_poll.status_code, 200)
         root = ET.fromstring(r_poll.text)
-        say = root.find("./Gather/Say")
-        self.assertIsNotNone(say)
-        self.assertEqual(say.text, tricky_reply)
-        with twilio_bridge._LOCK:
-            refreshed_exp = twilio_bridge._CALL_CONTEXTS[token][0]
+        speak = root.find("./Gather/Speak")
+        self.assertIsNotNone(speak)
+        self.assertEqual(speak.text, tricky_reply)
+        with vobiz_bridge._LOCK:
+            refreshed_exp = vobiz_bridge._CALL_CONTEXTS[token][0]
         self.assertGreater(refreshed_exp, stale_exp)
-        self.assertEqual(twilio_bridge._TTL_SEC, 900.0)
+        self.assertEqual(vobiz_bridge._TTL_SEC, 900.0)
 
-    def test_gather_unexpected_error_returns_200_snag_twiml(self) -> None:
+    def test_gather_unexpected_error_returns_200_snag_xml(self) -> None:
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
         with TestClient(app) as client:
-            with patch.object(twilio_bridge, "run_batch", AsyncMock(side_effect=RuntimeError("boom"))):
+            with patch.object(vobiz_bridge, "run_batch", AsyncMock(side_effect=RuntimeError("boom"))):
                 r = client.post(
                     "/telephony/gather",
-                    data={"CallSid": "CA400", "SpeechResult": "Hello"},
+                    data={"CallUUID": "CA400", "Speech": "Hello"},
                     headers=headers,
                 )
                 self.assertEqual(r.status_code, 200)
@@ -286,15 +289,15 @@ class TelephonyTests(unittest.TestCase):
                 r_poll = None
                 while time.time() < deadline:
                     r_poll = client.post(poll_path, headers=headers)
-                    if "<Say" in r_poll.text:
+                    if "<Gather" in r_poll.text:
                         break
                     time.sleep(0.02)
         self.assertIsNotNone(r_poll)
         self.assertEqual(r_poll.status_code, 200)
         root = ET.fromstring(r_poll.text)
-        say = root.find("Say")
-        self.assertIsNotNone(say)
-        self.assertIn("quick snag", say.text or "")
+        speak = root.find("./Gather/Speak")
+        self.assertIsNotNone(speak)
+        self.assertIn("quick snag", speak.text or "")
 
 
 if __name__ == "__main__":

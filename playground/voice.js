@@ -67,9 +67,9 @@ function authHeaders(extra) {
   if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
   if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
   if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
-  if (state.keys.twilio_sid) h["X-Twilio-Sid"] = state.keys.twilio_sid;
-  if (state.keys.twilio_token) h["X-Twilio-Token"] = state.keys.twilio_token;
-  if (state.keys.twilio_from) h["X-Twilio-From"] = state.keys.twilio_from;
+  if (state.keys.vobiz_auth_id) h["X-Vobiz-Auth-Id"] = state.keys.vobiz_auth_id;
+  if (state.keys.vobiz_auth_token) h["X-Vobiz-Auth-Token"] = state.keys.vobiz_auth_token;
+  if (state.keys.vobiz_from) h["X-Vobiz-From"] = state.keys.vobiz_from;
   return h;
 }
 
@@ -432,9 +432,9 @@ async function refreshTelephonyStatus() {
   if (!$("telBadge")) return;
   try {
     const d = await (await fetch(BASE + "/telephony/status", { headers: authHeaders() })).json();
-    $("telBadge").textContent = d.configured ? `Ready (${d.mode})` : "Not configured";
+    $("telBadge").textContent = d.configured ? `Ready (Vobiz · ${d.mode})` : "Not configured";
     $("telBadge").className = "pill " + (d.configured ? "pill-ok" : "pill-muted");
-    if ($("telNumber")) $("telNumber").textContent = d.phone_number_masked || "";
+    if ($("telNumber")) $("telNumber").textContent = d.phone_number || d.phone_number_masked || "+918064264631";
     if ($("telPin") && d.demo_pin) $("telPin").textContent = d.demo_pin;
   } catch {
     $("telBadge").textContent = "Unavailable";
@@ -483,7 +483,7 @@ async function triggerCallNow() {
   if (!to) { if ($("callStatus")) $("callStatus").textContent = "Enter target phone number in E.164 format (e.g. +919XXXXXXXXX)."; return; }
   const btn = $("callNowBtn");
   if (btn) btn.disabled = true;
-  if ($("callStatus")) $("callStatus").textContent = "Dialing via Twilio...";
+  if ($("callStatus")) $("callStatus").textContent = "Dialing via Vobiz...";
   try {
     const activeBtn = document.querySelector("#presetsBar .preset-btn.active");
     const preset = (activeBtn && activeBtn.dataset.preset) || loadSavedCfg().preset_id || "msme";
@@ -1163,9 +1163,9 @@ function initSettings() {
   $("settingsBtn").addEventListener("click", () => {
     $("k_openai").value = state.keys.openai || ""; $("k_gemini").value = state.keys.gemini || "";
     $("k_elevenlabs").value = state.keys.elevenlabs || "";
-    if ($("k_twilio_sid")) $("k_twilio_sid").value = state.keys.twilio_sid || "";
-    if ($("k_twilio_token")) $("k_twilio_token").value = state.keys.twilio_token || "";
-    if ($("k_twilio_from")) $("k_twilio_from").value = state.keys.twilio_from || "";
+    if ($("k_vobiz_auth_id")) $("k_vobiz_auth_id").value = state.keys.vobiz_auth_id || "";
+    if ($("k_vobiz_auth_token")) $("k_vobiz_auth_token").value = state.keys.vobiz_auth_token || "";
+    if ($("k_vobiz_from")) $("k_vobiz_from").value = state.keys.vobiz_from || "";
     $("apiBase").value = BASE;
     dlg.showModal();
   });
@@ -1175,9 +1175,9 @@ function initSettings() {
       openai: $("k_openai").value.trim(),
       gemini: $("k_gemini").value.trim(),
       elevenlabs: $("k_elevenlabs").value.trim(),
-      twilio_sid: $("k_twilio_sid") ? $("k_twilio_sid").value.trim() : (state.keys.twilio_sid || ""),
-      twilio_token: $("k_twilio_token") ? $("k_twilio_token").value.trim() : (state.keys.twilio_token || ""),
-      twilio_from: $("k_twilio_from") ? $("k_twilio_from").value.trim() : (state.keys.twilio_from || ""),
+      vobiz_auth_id: $("k_vobiz_auth_id") ? $("k_vobiz_auth_id").value.trim() : (state.keys.vobiz_auth_id || ""),
+      vobiz_auth_token: $("k_vobiz_auth_token") ? $("k_vobiz_auth_token").value.trim() : (state.keys.vobiz_auth_token || ""),
+      vobiz_from: $("k_vobiz_from") ? $("k_vobiz_from").value.trim() : (state.keys.vobiz_from || ""),
     };
     localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
     if ($("apiBase").value.trim()) {
