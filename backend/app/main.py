@@ -27,7 +27,7 @@ from app.llm.orchestrator import (
 from app.tools import cart_store, jd_ops_store
 from app.tools import registry as tools_registry
 from app.live.gemini_live import GeminiLiveRelay
-from app.telephony.vobiz_bridge import router as telephony_router
+from app.telephony.vobiz_bridge import VobizStreamRelay, router as telephony_router
 from app.tts import service as tts_service
 
 @asynccontextmanager
@@ -299,6 +299,14 @@ def tts(body: TTSBody, request: Request):
 async def ws_live(websocket: WebSocket):
     try:
         await GeminiLiveRelay(websocket).run()
+    except WebSocketDisconnect:
+        pass
+
+
+@app.websocket("/ws/vobiz")
+async def ws_vobiz(websocket: WebSocket):
+    try:
+        await VobizStreamRelay(websocket).run()
     except WebSocketDisconnect:
         pass
 

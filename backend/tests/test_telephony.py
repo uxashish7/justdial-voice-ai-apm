@@ -62,7 +62,7 @@ class TelephonyTests(unittest.TestCase):
     def test_vobiz_answer_gather_poll_and_audio_clip(self) -> None:
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
         fake_mp3 = b"ID3-fake-mp3-bytes"
-        with TestClient(app) as client:
+        with patch.dict("os.environ", {"VOBIZ_MODE": "gather"}), TestClient(app) as client:
             with patch.object(
                 vobiz_bridge.tts_service,
                 "synthesize",
@@ -238,7 +238,7 @@ class TelephonyTests(unittest.TestCase):
             stale_exp = vobiz_bridge._CALL_CONTEXTS[token][0]
 
         tricky_reply = "JD Verified & JD Trust <tier> > 99% 'safe' \"ok\""
-        with TestClient(app) as client:
+        with patch.dict("os.environ", {"VOBIZ_MODE": "gather"}), TestClient(app) as client:
             with patch.object(
                 vobiz_bridge,
                 "run_batch",
@@ -274,7 +274,7 @@ class TelephonyTests(unittest.TestCase):
 
     def test_gather_unexpected_error_returns_200_snag_xml(self) -> None:
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
-        with TestClient(app) as client:
+        with patch.dict("os.environ", {"VOBIZ_MODE": "gather"}), TestClient(app) as client:
             with patch.object(vobiz_bridge, "run_batch", AsyncMock(side_effect=RuntimeError("boom"))):
                 r = client.post(
                     "/telephony/gather",

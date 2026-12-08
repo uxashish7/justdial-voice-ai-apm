@@ -7,21 +7,25 @@ Strict BYO-Key isolation through short-lived in-memory call tokens (900s TTL).
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import os
 import re
 import secrets
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
 import httpx
-from fastapi import APIRouter, Request
+import websockets
+from fastapi import APIRouter, Request, WebSocket
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from app.live import gemini_live
 from app.llm.orchestrator import ChatRequest, run_batch
 from app.llm.providers.base import SharedAsyncClient
 from app.tools import cart_store, jd_ops_store
@@ -30,7 +34,14 @@ from app.tts import service as tts_service
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/telephony", tags=["telephony"])
 
-VOBIZ_MODE = "gather"
+
+def vobiz_mode() -> str:
+    m = (os.getenv("VOBIZ_MODE", "stream") or "stream").strip().lower()
+    return m if m in ("stream", "gather") else "stream"
+
+
+VOBIZ_MODE = vobiz_mode()
+_PLAY_AUDIO_CHUNK_BYTES = 2400  # 50 ms of 24 kHz mono Int16 PCM (48,000 B/s)
 _TTL_SEC = 900.0  # 15 minutes
 _GATHER_TIMEOUT_SEC = 14.0
 _MAX_POLL_ATTEMPTS = 15
@@ -404,13 +415,36 @@ def _xml_resp(xml_body: str) -> Response:
     return Response(content=xml_body, media_type="application/xml")
 
 
+def _stream_xml(ws_url: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        f'<Stream bidirectional="true" keepCallAlive="true" contentType="audio/x-l16;rate=16000">'
+        f"{_xml_esc(ws_url)}"
+        "</Stream>"
+        "</Response>"
+    )
+
+
+def _ws_stream_url(base_url: str, call_token: str) -> str:
+    if base_url.startswith("https://"):
+        ws_base = "wss://" + base_url[len("https://"):]
+    elif base_url.startswith("http://"):
+        ws_base = "ws://" + base_url[len("http://"):]
+    else:
+        ws_base = base_url
+    if call_token:
+        return f"{ws_base}/ws/vobiz?{urlencode({'call_token': call_token})}"
+    return f"{ws_base}/ws/vobiz"
+
+
 @router.get("/status")
 def telephony_status(request: Request) -> dict[str, Any]:
     aid, tok, frm = _vobiz_creds(request)
     return {
         "provider": "vobiz",
         "configured": bool(aid and tok and frm),
-        "mode": VOBIZ_MODE,
+        "mode": vobiz_mode(),
         "phone_number": frm,
         "phone_number_masked": _mask_phone(frm),
         "gemini_env_ready": bool(os.getenv("GEMINI_API_KEY")),
@@ -451,6 +485,10 @@ async def telephony_answer(request: Request) -> Response:
                 _bind_call_id(req_uuid, call_token)
 
         ctx = _get_ctx(call_token, refresh=True)
+        if vobiz_mode() == "stream":
+            ws_url = _ws_stream_url(base_url, call_token)
+            return _xml_resp(_stream_xml(ws_url))
+
         keys = _resolve_call_keys(request, ctx)
         gather_lang = _gather_lang(ctx)
         preset = str(ctx.get("preset") or "msme").lower()
@@ -719,7 +757,7 @@ async def telephony_call(body: CallBody, request: Request):
         "status": status,
         "to": to_num,
         "provider": "vobiz",
-        "mode": VOBIZ_MODE,
+        "mode": vobiz_mode(),
     }
 
 
@@ -748,3 +786,269 @@ def telephony_call_log(call_sid: str) -> dict[str, Any]:
             "ticket_count": len(tickets),
         },
     }
+
+
+class VobizStreamRelay:
+    """Bidirectional WebSocket relay between Vobiz <Stream> (16k/24k PCM16) and Gemini Live."""
+
+    def __init__(self, vobiz_ws: WebSocket, connect_fn: Callable | None = None) -> None:
+        self.vobiz_ws = vobiz_ws
+        self.connect_fn = connect_fn or websockets.connect
+
+    async def run(self) -> None:
+        await self.vobiz_ws.accept()
+        call_token = str(self.vobiz_ws.query_params.get("call_token") or "").strip()
+
+        start_msg: dict[str, Any] | None = None
+        while start_msg is None:
+            try:
+                raw = await asyncio.wait_for(self.vobiz_ws.receive_text(), timeout=15.0)
+                msg = json.loads(raw)
+            except Exception:
+                return
+            if isinstance(msg, dict) and msg.get("event") == "start":
+                start_msg = msg
+                break
+            if isinstance(msg, dict) and msg.get("event") == "stop":
+                return
+
+        start_obj = start_msg.get("start") or {}
+        custom = start_obj.get("customParameters") or {}
+        if not call_token and isinstance(custom, dict):
+            call_token = str(custom.get("call_token") or "").strip()
+
+        raw_call_id = str(
+            start_obj.get("callId")
+            or start_obj.get("callUuid")
+            or start_msg.get("callId")
+            or secrets.token_urlsafe(8)
+        ).strip()
+        stream_id = str(
+            start_obj.get("streamId") or start_msg.get("streamId") or secrets.token_urlsafe(8)
+        ).strip()
+
+        if not call_token:
+            call_token = _token_for_call_id(raw_call_id) or ""
+        if call_token and raw_call_id:
+            _bind_call_id(raw_call_id, call_token)
+        canon_sid = _resolve_sid(raw_call_id) or raw_call_id
+        session_id = f"tel-{canon_sid}"
+
+        ctx = _get_ctx(call_token, refresh=True)
+        gemini_key = str(ctx.get("gemini_key") or os.getenv("GEMINI_API_KEY") or "").strip()
+        openai_key = str(ctx.get("openai_key") or os.getenv("OPENAI_API_KEY") or "").strip()
+        if not gemini_key:
+            _append_call_log(canon_sid, {
+                "ts": round(time.time(), 1),
+                "speech": "(stream start)",
+                "reply": "Missing Gemini API key for Vobiz stream.",
+                "tools": [],
+                "verified": False,
+                "error": "Missing Gemini API key.",
+            })
+            try:
+                await self.vobiz_ws.close(code=4001)
+            except Exception:
+                pass
+            return
+
+        preset_key = str(ctx.get("preset") or "msme").lower()
+        preset = _PHONE_PRESETS.get(preset_key, _PHONE_PRESETS["msme"])
+        start_cfg = {
+            "knowledge": str(ctx.get("knowledge") or "rag").lower(),
+            "top_k": min(int(preset["top_k"]), 3),
+            "tools_enabled": True,
+            "enabled_tools": None,  # Expose all 15 tools (write tools PIN-gated on tel- sessions)
+            "system_prompt": f"{preset['prompt']}\n\n{_PHONE_RULES}",
+            "voice": ctx.get("live_voice") or ctx.get("voice") or "Aoede",
+            "openai_key": openai_key,
+        }
+        setup_payload = gemini_live.build_setup_payload(start_cfg)
+        url = f"{gemini_live._GEMINI_WS_BASE}?key={gemini_key}"
+
+        try:
+            async with self.connect_fn(
+                url, open_timeout=15, ping_interval=20, ping_timeout=20
+            ) as gemini_ws:
+                await gemini_ws.send(json.dumps(setup_payload))
+                raw_setup = await asyncio.wait_for(gemini_ws.recv(), timeout=15)
+                setup_ack = json.loads(raw_setup)
+                if "error" in setup_ack:
+                    err_msg = (setup_ack["error"] or {}).get("message") or str(setup_ack["error"])
+                    _append_call_log(canon_sid, {
+                        "ts": round(time.time(), 1),
+                        "speech": "(stream setup)",
+                        "reply": "",
+                        "tools": [],
+                        "verified": False,
+                        "error": err_msg,
+                    })
+                    return
+
+                t_up = asyncio.create_task(self._vobiz_to_gemini(gemini_ws))
+                t_dn = asyncio.create_task(
+                    self._gemini_to_vobiz(gemini_ws, stream_id, canon_sid, session_id, gemini_key, start_cfg)
+                )
+                done, pending = await asyncio.wait({t_up, t_dn}, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                for task in done:
+                    exc = task.exception()
+                    if exc and not isinstance(exc, asyncio.CancelledError):
+                        raise exc
+        except Exception as e:
+            logger.exception("VobizStreamRelay error for %s", canon_sid)
+            _append_call_log(canon_sid, {
+                "ts": round(time.time(), 1),
+                "speech": "(stream error)",
+                "reply": "",
+                "tools": [],
+                "verified": jd_ops_store.is_phone_verified(session_id),
+                "error": str(e),
+            })
+        finally:
+            try:
+                await self.vobiz_ws.close()
+            except Exception:
+                pass
+
+    async def _vobiz_to_gemini(self, gemini_ws: Any) -> None:
+        while True:
+            msg_ws = await self.vobiz_ws.receive()
+            if msg_ws.get("type") == "websocket.disconnect":
+                return
+            txt = msg_ws.get("text")
+            if not txt:
+                continue
+            try:
+                ev = json.loads(txt)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            ev_type = ev.get("event")
+            if ev_type == "media":
+                payload = (ev.get("media") or {}).get("payload") or ""
+                if not payload:
+                    continue
+                try:
+                    raw_pcm = base64.b64decode(payload)
+                except Exception:
+                    continue
+                if not raw_pcm:
+                    continue
+                clean_b64 = base64.b64encode(raw_pcm).decode("ascii")
+                await gemini_ws.send(json.dumps({
+                    "realtimeInput": {
+                        "audio": {"mimeType": "audio/pcm;rate=16000", "data": clean_b64}
+                    }
+                }))
+            elif ev_type == "stop":
+                return
+
+    async def _gemini_to_vobiz(
+        self,
+        gemini_ws: Any,
+        stream_id: str,
+        canon_sid: str,
+        session_id: str,
+        gemini_key: str,
+        start_cfg: dict[str, Any],
+    ) -> None:
+        awaiting_tool_audio = False
+        in_buf: list[str] = []
+        out_buf: list[str] = []
+        turn_tools: list[str] = []
+
+        def _flush_turn(err_text: str | None = None) -> None:
+            speech_txt = "".join(in_buf).strip()
+            reply_txt = "".join(out_buf).strip()
+            if speech_txt or reply_txt or turn_tools or err_text:
+                _append_call_log(canon_sid, {
+                    "ts": round(time.time(), 1),
+                    "speech": speech_txt or "(voice)",
+                    "reply": reply_txt,
+                    "tools": list(turn_tools),
+                    "verified": jd_ops_store.is_phone_verified(session_id),
+                    "error": err_text,
+                })
+            in_buf.clear()
+            out_buf.clear()
+            turn_tools.clear()
+
+        try:
+            async for raw in gemini_ws:
+                try:
+                    payload = json.loads(raw)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+
+                if "error" in payload:
+                    err = payload["error"]
+                    err_msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                    _flush_turn(err_msg)
+                    continue
+
+                sc = payload.get("serverContent")
+                if sc:
+                    if sc.get("interrupted"):
+                        awaiting_tool_audio = False
+                        await self.vobiz_ws.send_json({"event": "clearAudio", "streamId": stream_id})
+                    in_tr = sc.get("inputTranscription")
+                    if isinstance(in_tr, dict) and in_tr.get("text"):
+                        in_buf.append(in_tr["text"])
+                    out_tr = sc.get("outputTranscription")
+                    if isinstance(out_tr, dict) and out_tr.get("text"):
+                        awaiting_tool_audio = False
+                        out_buf.append(out_tr["text"])
+                    mt = sc.get("modelTurn") or {}
+                    for part in mt.get("parts") or []:
+                        inline = part.get("inlineData")
+                        if inline and inline.get("data"):
+                            awaiting_tool_audio = False
+                            try:
+                                pcm_out = base64.b64decode(inline["data"])
+                            except Exception:
+                                continue
+                            for i in range(0, len(pcm_out), _PLAY_AUDIO_CHUNK_BYTES):
+                                chunk_b64 = base64.b64encode(
+                                    pcm_out[i : i + _PLAY_AUDIO_CHUNK_BYTES]
+                                ).decode("ascii")
+                                await self.vobiz_ws.send_json({
+                                    "event": "playAudio",
+                                    "streamId": stream_id,
+                                    "media": {
+                                        "contentType": "audio/x-l16",
+                                        "sampleRate": 24000,
+                                        "payload": chunk_b64,
+                                    },
+                                })
+                        elif part.get("text") and not part.get("thought"):
+                            awaiting_tool_audio = False
+                            out_buf.append(part["text"])
+                    if sc.get("turnComplete") and not awaiting_tool_audio:
+                        _flush_turn()
+
+                tc = payload.get("toolCall")
+                if tc:
+                    awaiting_tool_audio = True
+                    fn_calls = tc.get("functionCalls") or []
+                    fn_responses: list[dict[str, Any]] = []
+                    for fc in fn_calls:
+                        name = fc.get("name", "")
+                        args = fc.get("args") or {}
+                        result = await asyncio.to_thread(
+                            gemini_live.dispatch_live_tool, name, args, session_id, gemini_key, start_cfg
+                        )
+                        turn_tools.append(name)
+                        fn_responses.append({
+                            "id": fc.get("id"),
+                            "name": name,
+                            "response": {"result": result},
+                        })
+                    await gemini_ws.send(json.dumps({"toolResponse": {"functionResponses": fn_responses}}))
+
+                if payload.get("toolCallCancellation"):
+                    awaiting_tool_audio = False
+                    await self.vobiz_ws.send_json({"event": "clearAudio", "streamId": stream_id})
+        finally:
+            _flush_turn()
