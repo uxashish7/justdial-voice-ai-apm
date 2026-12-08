@@ -6,12 +6,15 @@ isolation via short-lived call tokens stored only in server RAM (180s TTL).
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 import re
 import secrets
 import threading
 import time
 from typing import Any
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
 import httpx
@@ -25,10 +28,12 @@ from app.llm.providers.base import SharedAsyncClient
 from app.tools import cart_store, jd_ops_store
 from app.tts import service as tts_service
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/telephony", tags=["telephony"])
 
 TWILIO_MODE = (os.getenv("TWILIO_MODE", "gather") or "gather").strip() or "gather"
-_TTL_SEC = 180.0
+_TTL_SEC = 900.0  # 15 minutes
+_GATHER_TIMEOUT_SEC = 11.5
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _HTTP = SharedAsyncClient(httpx.Timeout(30.0, connect=10.0))
 
@@ -114,14 +119,22 @@ def _put_ctx(token: str, ctx: dict[str, Any]) -> None:
         _CALL_CONTEXTS[token] = (now + _TTL_SEC, dict(ctx))
 
 
-def _get_ctx(token: str | None) -> dict[str, Any]:
+def _xml_esc(text: str) -> str:
+    return escape(str(text or ""), {'"': "&quot;", "'": "&apos;"})
+
+
+def _get_ctx(token: str | None, refresh: bool = False) -> dict[str, Any]:
     if not token:
         return {}
     now = time.time()
     with _LOCK:
         _prune(_CALL_CONTEXTS, now)
         item = _CALL_CONTEXTS.get(token)
-        return dict(item[1]) if item else {}
+        if not item:
+            return {}
+        if refresh:
+            _CALL_CONTEXTS[token] = (now + _TTL_SEC, item[1])
+        return dict(item[1])
 
 
 def _bind_call_sid(call_sid: str, token: str) -> None:
@@ -238,7 +251,7 @@ def _gather_lang(ctx: dict[str, Any]) -> str:
     return "en-IN"
 
 
-def _play_or_say_twiml(
+async def _play_or_say_twiml(
     text: str,
     *,
     base_url: str,
@@ -255,7 +268,8 @@ def _play_or_say_twiml(
             continue
         voice = ctx.get("voice") if prov == preferred else None
         try:
-            res = tts_service.synthesize(
+            res = await asyncio.to_thread(
+                tts_service.synthesize,
                 text,
                 provider=prov,
                 voice=voice,
@@ -264,29 +278,42 @@ def _play_or_say_twiml(
             )
             if res.get("audio") and res.get("media_type") == "audio/mpeg":
                 clip_id = _put_clip(res["audio"])
-                play_url = escape(f"{base_url}/telephony/audio/{clip_id}.mp3")
+                play_url = _xml_esc(f"{base_url}/telephony/audio/{clip_id}.mp3")
                 return f"<Play>{play_url}</Play>"
         except Exception:
             continue
-    return f'<Say language="{escape(gather_lang)}">{escape(text)}</Say>'
+    return f'<Say language="en-IN">{_xml_esc(text)}</Say>'
 
 
 def _gather_xml(inner_twiml: str, gather_url: str, gather_lang: str) -> str:
-    fallback = (
-        "मुझे आपकी आवाज़ सुनाई नहीं दी। कॉल करने के लिए धन्यवाद।"
-        if gather_lang == "hi-IN"
-        else "I did not catch that. Thank you for calling Justdial Voice AI. Goodbye."
-    )
+    fallback = "I did not catch that. Thank you for calling Justdial Voice AI. Goodbye."
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         "<Response>"
-        f'<Gather input="speech" action="{escape(gather_url)}" method="POST" '
-        f'language="{escape(gather_lang)}" speechTimeout="auto" bargeIn="true">'
+        f'<Gather input="speech" action="{_xml_esc(gather_url)}" method="POST" '
+        f'language="{_xml_esc(gather_lang)}" speechTimeout="auto" bargeIn="true">'
         f"{inner_twiml}"
         "</Gather>"
-        f'<Say language="{escape(gather_lang)}">{escape(fallback)}</Say>'
+        f'<Say language="en-IN">{_xml_esc(fallback)}</Say>'
         "</Response>"
     )
+
+
+def _snag_xml(gather_url: str, gather_lang: str, msg: str = "Sorry, I hit a quick snag. Please repeat that.") -> Response:
+    return _xml_resp(
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        f'<Say language="en-IN">{_xml_esc(msg)}</Say>'
+        f'<Gather input="speech" action="{_xml_esc(gather_url)}" method="POST" '
+        f'language="{_xml_esc(gather_lang)}" speechTimeout="auto" bargeIn="true" />'
+        "</Response>"
+    )
+
+
+def _build_gather_url(base_url: str, call_token: str) -> str:
+    if not call_token:
+        return f"{base_url}/telephony/gather"
+    return f"{base_url}/telephony/gather?{urlencode({'call_token': call_token})}"
 
 
 def _xml_resp(xml_body: str) -> Response:
@@ -315,118 +342,139 @@ def telephony_audio(clip_id: str) -> Response:
 
 @router.api_route("/twiml", methods=["GET", "POST"])
 async def telephony_twiml(request: Request) -> Response:
-    call_token = request.query_params.get("call_token") or ""
-    call_sid = request.query_params.get("CallSid") or ""
-    if request.method == "POST":
-        form = await request.form()
-        call_sid = str(form.get("CallSid") or call_sid or "")
-        call_token = call_token or str(form.get("call_token") or "")
-    if not call_token and call_sid:
-        call_token = _token_for_call_sid(call_sid) or ""
-    if call_sid and call_token:
-        _bind_call_sid(call_sid, call_token)
-
-    ctx = _get_ctx(call_token)
-    keys = _resolve_call_keys(request, ctx)
     base_url = _public_base(request)
-    gather_lang = _gather_lang(ctx)
-    preset = str(ctx.get("preset") or "msme").lower()
+    call_token = ""
+    gather_lang = "en-IN"
+    try:
+        call_token = request.query_params.get("call_token") or ""
+        call_sid = request.query_params.get("CallSid") or ""
+        if request.method == "POST":
+            form = await request.form()
+            call_sid = str(form.get("CallSid") or call_sid or "")
+            call_token = call_token or str(form.get("call_token") or "")
+        if not call_token and call_sid:
+            call_token = _token_for_call_sid(call_sid) or ""
+        if call_sid and call_token:
+            _bind_call_sid(call_sid, call_token)
 
-    if preset == "hinglish" or gather_lang == "hi-IN":
-        greeting = (
-            "नमस्ते! Justdial Voice AI में आपका स्वागत है। "
-            "आप Justdial packages, KYC support, या verified local quotes के बारे में पूछ सकते हैं।"
-        )
-    else:
-        greeting = (
-            "Namaste! Welcome to Justdial Voice AI. "
-            "Ask me about Justdial packages, KYC support, or local quotes."
-        )
+        ctx = _get_ctx(call_token, refresh=True)
+        keys = _resolve_call_keys(request, ctx)
+        gather_lang = _gather_lang(ctx)
+        preset = str(ctx.get("preset") or "msme").lower()
 
-    inner = _play_or_say_twiml(
-        greeting, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
-    )
-    suffix = f"?call_token={call_token}" if call_token else ""
-    gather_url = f"{base_url}/telephony/gather{suffix}"
-    return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
+        if preset == "hinglish" or gather_lang == "hi-IN":
+            greeting = (
+                "नमस्ते! Justdial Voice AI में आपका स्वागत है। "
+                "आप Justdial packages, KYC support, या verified local quotes के बारे में पूछ सकते हैं।"
+            )
+        else:
+            greeting = (
+                "Namaste! Welcome to Justdial Voice AI. "
+                "Ask me about Justdial packages, KYC support, or local quotes."
+            )
+
+        inner = await _play_or_say_twiml(
+            greeting, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
+        )
+        return _xml_resp(_gather_xml(inner, _build_gather_url(base_url, call_token), gather_lang))
+    except Exception:
+        logger.exception("Unhandled error in /telephony/twiml")
+        return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
 
 
 @router.post("/gather")
 async def telephony_gather(request: Request) -> Response:
-    form = await request.form()
-    call_sid = str(form.get("CallSid") or request.query_params.get("CallSid") or "demo").strip()
-    speech = str(form.get("SpeechResult") or "").strip()
-    call_token = request.query_params.get("call_token") or _token_for_call_sid(call_sid) or ""
-    if call_sid and call_token:
-        _bind_call_sid(call_sid, call_token)
-
-    ctx = _get_ctx(call_token)
-    keys = _resolve_call_keys(request, ctx)
     base_url = _public_base(request)
-    gather_lang = _gather_lang(ctx)
-    suffix = f"?call_token={call_token}" if call_token else ""
-    gather_url = f"{base_url}/telephony/gather{suffix}"
+    call_token = ""
+    gather_lang = "en-IN"
+    try:
+        form = await request.form()
+        call_sid = str(form.get("CallSid") or request.query_params.get("CallSid") or "demo").strip()
+        speech = str(form.get("SpeechResult") or "").strip()
+        call_token = request.query_params.get("call_token") or _token_for_call_sid(call_sid) or ""
+        if call_sid and call_token:
+            _bind_call_sid(call_sid, call_token)
 
-    if not speech:
-        prompt = (
-            "माफ़ कीजिए, मैं सुन नहीं पाया। कृपया दोबारा बोलिए।"
-            if gather_lang == "hi-IN"
-            else "Sorry, I didn't hear you clearly. Could you please repeat that?"
+        ctx = _get_ctx(call_token, refresh=True)
+        keys = _resolve_call_keys(request, ctx)
+        gather_lang = _gather_lang(ctx)
+        gather_url = _build_gather_url(base_url, call_token)
+
+        if not speech:
+            reprompt = "I didn't catch that, please go ahead."
+            inner = await _play_or_say_twiml(
+                reprompt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
+            )
+            return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
+
+        preset_key = str(ctx.get("preset") or "msme").lower()
+        preset = _PHONE_PRESETS.get(preset_key, _PHONE_PRESETS["msme"])
+        knowledge = str(ctx.get("knowledge") or "rag").lower()
+        use_rag = knowledge == "rag"
+        use_context = knowledge == "ragless"
+        enabled_tools = list(preset["enabled_tools"])
+        if "verify_caller_pin" not in enabled_tools:
+            enabled_tools.append("verify_caller_pin")
+
+        session_id = f"tel-{call_sid}"
+        req = ChatRequest(
+            session_id=session_id,
+            message=speech,
+            model_key=str(ctx.get("model_key") or "gemini-flash"),
+            mode="batch",
+            system_prompt=f"{preset['prompt']}\n\n{_PHONE_RULES}",
+            response_length="low",
+            verbatim_turns=6,
+            use_context=use_context,
+            temperature=0.3,
+            keys=keys,
+            tools_enabled=True,
+            enabled_tools=enabled_tools,
+            use_rag=use_rag,
+            top_k=min(int(preset["top_k"]), 3),
+            rerank=False,
         )
-        inner = _play_or_say_twiml(prompt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang)
+
+        async def _run_and_synth() -> tuple[dict[str, Any], str]:
+            res = await run_batch(req)
+            txt = (res.get("text") or "").strip()
+            err_msg = res.get("error")
+            if not txt:
+                txt = f"Sorry, I ran into an issue: {err_msg}" if err_msg else "Sorry, could you repeat your question?"
+            twiml_inner = await _play_or_say_twiml(
+                txt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
+            )
+            return {**res, "_reply_text": txt}, twiml_inner
+
+        try:
+            result, inner = await asyncio.wait_for(_run_and_synth(), timeout=_GATHER_TIMEOUT_SEC)
+        except asyncio.TimeoutError:
+            logger.warning("Telephony gather timed out after %.1fs for %s", _GATHER_TIMEOUT_SEC, call_sid)
+            _append_call_log(call_sid, {
+                "ts": round(time.time(), 1),
+                "speech": speech,
+                "reply": "(timed out — asked caller to repeat)",
+                "tools": [],
+                "verified": jd_ops_store.is_phone_verified(session_id),
+                "error": "timeout",
+            })
+            return _snag_xml(gather_url, gather_lang, "Sorry, that took too long. Please repeat your question.")
+
+        reply_text = result["_reply_text"]
+        err = result.get("error")
+        tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
+        _append_call_log(call_sid, {
+            "ts": round(time.time(), 1),
+            "speech": speech,
+            "reply": reply_text,
+            "tools": tool_names,
+            "verified": jd_ops_store.is_phone_verified(session_id),
+            "error": err,
+        })
         return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
-
-    preset_key = str(ctx.get("preset") or "msme").lower()
-    preset = _PHONE_PRESETS.get(preset_key, _PHONE_PRESETS["msme"])
-    knowledge = str(ctx.get("knowledge") or "rag").lower()
-    use_rag = knowledge == "rag"
-    use_context = knowledge == "ragless"
-    enabled_tools = list(preset["enabled_tools"])
-    if "verify_caller_pin" not in enabled_tools:
-        enabled_tools.append("verify_caller_pin")
-
-    session_id = f"tel-{call_sid}"
-    req = ChatRequest(
-        session_id=session_id,
-        message=speech,
-        model_key=str(ctx.get("model_key") or "gemini-flash"),
-        mode="batch",
-        system_prompt=f"{preset['prompt']}\n\n{_PHONE_RULES}",
-        response_length="low",
-        verbatim_turns=6,
-        use_context=use_context,
-        temperature=0.3,
-        keys=keys,
-        tools_enabled=True,
-        enabled_tools=enabled_tools,
-        use_rag=use_rag,
-        top_k=int(preset["top_k"]),
-        rerank=False,
-    )
-    result = await run_batch(req)
-    reply_text = (result.get("text") or "").strip()
-    err = result.get("error")
-    if not reply_text:
-        reply_text = (
-            "माफ़ कीजिए, अभी प्रोसेस करने में समस्या आई। कृपया थोड़ा रुककर फिर बोलिए।"
-            if gather_lang == "hi-IN"
-            else (f"Sorry, I ran into an issue: {err}" if err else "Sorry, could you repeat your question?")
-        )
-
-    tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
-    _append_call_log(call_sid, {
-        "ts": round(time.time(), 1),
-        "speech": speech,
-        "reply": reply_text,
-        "tools": tool_names,
-        "verified": jd_ops_store.is_phone_verified(session_id),
-        "error": err,
-    })
-
-    inner = _play_or_say_twiml(
-        reply_text, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
-    )
-    return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
+    except Exception:
+        logger.exception("Unhandled error in /telephony/gather")
+        return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
 
 
 class CallBody(BaseModel):

@@ -154,6 +154,69 @@ class TelephonyTests(unittest.TestCase):
         token = twiml_url.split("call_token=", 1)[1]
         self.assertEqual(twilio_bridge._get_ctx(token)["gemini_key"], secret_gem)
 
+    def test_empty_speech_result_returns_200_reprompt(self) -> None:
+        client = TestClient(app)
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        with patch.object(twilio_bridge, "run_batch", AsyncMock()) as mock_batch:
+            r = client.post("/telephony/gather", data={"CallSid": "CA200", "SpeechResult": "   "}, headers=headers)
+        self.assertEqual(r.status_code, 200)
+        mock_batch.assert_not_called()
+        root = ET.fromstring(r.text)
+        gather = root.find("Gather")
+        self.assertIsNotNone(gather)
+        say = gather.find("Say")
+        self.assertIsNotNone(say)
+        self.assertEqual(say.attrib["language"], "en-IN")
+        self.assertIn("didn't catch that", say.text or "")
+
+    def test_xml_escaping_for_special_chars_and_token_ttl_refresh(self) -> None:
+        client = TestClient(app)
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        token = "tok_refresh_test"
+        twilio_bridge._put_ctx(token, {"preset": "msme", "gemini_key": "gm-test"})
+        with twilio_bridge._LOCK:
+            exp_before = twilio_bridge._CALL_CONTEXTS[token][0]
+            # Simulate elapsed time by moving stored expiry slightly earlier
+            twilio_bridge._CALL_CONTEXTS[token] = (exp_before - 100.0, twilio_bridge._CALL_CONTEXTS[token][1])
+            stale_exp = twilio_bridge._CALL_CONTEXTS[token][0]
+
+        tricky_reply = "JD Verified & JD Trust <tier> > 99% 'safe' \"ok\""
+        with patch.object(
+            twilio_bridge,
+            "run_batch",
+            AsyncMock(return_value={"text": tricky_reply, "meta": {"tool_calls": []}}),
+        ):
+            with patch.object(twilio_bridge.tts_service, "synthesize", side_effect=RuntimeError("no tts")):
+                r = client.post(
+                    f"/telephony/gather?call_token={token}",
+                    data={"CallSid": "CA300", "SpeechResult": "Explain badges"},
+                    headers=headers,
+                )
+        self.assertEqual(r.status_code, 200)
+        root = ET.fromstring(r.text)
+        say = root.find("./Gather/Say")
+        self.assertIsNotNone(say)
+        self.assertEqual(say.text, tricky_reply)
+        with twilio_bridge._LOCK:
+            refreshed_exp = twilio_bridge._CALL_CONTEXTS[token][0]
+        self.assertGreater(refreshed_exp, stale_exp)
+        self.assertEqual(twilio_bridge._TTL_SEC, 900.0)
+
+    def test_gather_unexpected_error_returns_200_snag_twiml(self) -> None:
+        client = TestClient(app)
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        with patch.object(twilio_bridge, "run_batch", AsyncMock(side_effect=RuntimeError("boom"))):
+            r = client.post(
+                "/telephony/gather",
+                data={"CallSid": "CA400", "SpeechResult": "Hello"},
+                headers=headers,
+            )
+        self.assertEqual(r.status_code, 200)
+        root = ET.fromstring(r.text)
+        say = root.find("Say")
+        self.assertIsNotNone(say)
+        self.assertIn("quick snag", say.text or "")
+
 
 if __name__ == "__main__":
     unittest.main()
