@@ -64,6 +64,8 @@ _KEY_HEADERS = {
     "x-openai-key": "openai",
     "x-gemini-key": "gemini",
     "x-elevenlabs-key": "elevenlabs",
+    "x-deepgram-key": "deepgram",
+    "x-cartesia-key": "cartesia",
 }
 
 

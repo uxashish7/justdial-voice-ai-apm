@@ -29,6 +29,8 @@ function authHeaders() {
   if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
   if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
   if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
+  if (state.keys.deepgram) h["X-Deepgram-Key"] = state.keys.deepgram;
+  if (state.keys.cartesia) h["X-Cartesia-Key"] = state.keys.cartesia;
   return h;
 }
 
@@ -488,12 +490,21 @@ function initSettings() {
     $("k_openai").value = state.keys.openai || "";
     $("k_gemini").value = state.keys.gemini || "";
     $("k_elevenlabs").value = state.keys.elevenlabs || "";
+    if ($("k_deepgram")) $("k_deepgram").value = state.keys.deepgram || "";
+    if ($("k_cartesia")) $("k_cartesia").value = state.keys.cartesia || "";
     $("apiBase").value = state.base;
     dlg.showModal();
   });
   dlg.addEventListener("close", () => {
     if (dlg.returnValue !== "save") return;
-    state.keys = { openai: $("k_openai").value.trim(), gemini: $("k_gemini").value.trim(), elevenlabs: $("k_elevenlabs").value.trim() };
+    state.keys = {
+      ...state.keys,
+      openai: $("k_openai").value.trim(),
+      gemini: $("k_gemini").value.trim(),
+      elevenlabs: $("k_elevenlabs").value.trim(),
+      deepgram: $("k_deepgram") ? $("k_deepgram").value.trim() : (state.keys.deepgram || ""),
+      cartesia: $("k_cartesia") ? $("k_cartesia").value.trim() : (state.keys.cartesia || ""),
+    };
     localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
     state.base = $("apiBase").value.trim() || DEFAULT_BASE;
     localStorage.setItem(LS_BASE, state.base);

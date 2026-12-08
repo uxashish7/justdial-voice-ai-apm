@@ -1,0 +1,165 @@
+"""Unit tests for Deepgram (nova-3 + aura-2) and Cartesia (sonic-3) providers."""
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from app import config, main
+from app.asr import service as asr_service
+from app.tts import service as tts_service
+
+
+class ProviderRegistryAndTests(unittest.TestCase):
+    def test_key_registry_and_voices_endpoint(self) -> None:
+        self.assertEqual(config.KEY_REGISTRY.get("deepgram"), "DEEPGRAM_API_KEY")
+        self.assertEqual(config.KEY_REGISTRY.get("cartesia"), "CARTESIA_API_KEY")
+        self.assertEqual(main._KEY_HEADERS.get("x-deepgram-key"), "deepgram")
+        self.assertEqual(main._KEY_HEADERS.get("x-cartesia-key"), "cartesia")
+
+        client = TestClient(main.app)
+        resp = client.get("/voices")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIn("deepgram", body["asr"])
+        self.assertIn("deepgram", body["tts"])
+        self.assertIn("cartesia", body["tts"])
+        self.assertIn("aura-2-asteria-en", body["tts"]["deepgram"])
+        self.assertIn("Tessa (Cartesia)", body["tts"]["cartesia"])
+
+    def test_deepgram_asr_auto_and_pinned_lang(self) -> None:
+        calls: list[dict] = []
+
+        class FakeResp:
+            status_code = 200
+
+            @staticmethod
+            def json() -> dict:
+                return {
+                    "results": {
+                        "channels": [
+                            {
+                                "detected_language": "hi",
+                                "alternatives": [{"transcript": "नमस्ते जस्टडायल"}],
+                            }
+                        ]
+                    }
+                }
+
+        def fake_post(url: str, **kwargs):
+            calls.append({"url": url, **kwargs})
+            return FakeResp()
+
+        import io
+        import wave
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(16000)
+            wf.writeframes(b"\x00\x00" * 1600)
+        wav_bytes = buf.getvalue()
+
+        with patch.object(asr_service._CLIENT, "post", side_effect=fake_post):
+            out_auto = asr_service.transcribe(
+                wav_bytes,
+                provider="deepgram",
+                api_key="dg-test-key",
+                language="auto",
+            )
+            out_hi = asr_service.transcribe(
+                wav_bytes,
+                provider="deepgram",
+                api_key="dg-test-key",
+                language="hi",
+            )
+
+        self.assertEqual(out_auto["text"], "नमस्ते जस्टडायल")
+        self.assertEqual(out_auto["provider"], "deepgram")
+        self.assertEqual(out_auto["language"], "auto")
+        self.assertEqual(calls[0]["params"]["model"], "nova-3")
+        self.assertEqual(calls[0]["params"]["detect_language"], "true")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Token dg-test-key")
+
+        self.assertEqual(out_hi["text"], "नमस्ते जस्टडायल")
+        self.assertEqual(out_hi["language"], "hi")
+        self.assertEqual(calls[1]["params"]["language"], "hi")
+        self.assertNotIn("detect_language", calls[1]["params"])
+
+    def test_deepgram_tts_calls_aura2_and_normalizes(self) -> None:
+        calls: list[dict] = []
+
+        class FakeResp:
+            status_code = 200
+            content = b"ID3-deepgram-mp3"
+
+        def fake_post(url: str, **kwargs):
+            calls.append({"url": url, **kwargs})
+            return FakeResp()
+
+        with patch.object(tts_service._CLIENT, "post", side_effect=fake_post):
+            out = tts_service.synthesize(
+                "3 kW plan costs ₹58,000",
+                provider="deepgram",
+                voice="aura-2-thalia-en",
+                api_key="dg-test-key",
+                language="en",
+            )
+
+        self.assertEqual(out["audio"], b"ID3-deepgram-mp3")
+        self.assertEqual(out["media_type"], "audio/mpeg")
+        self.assertEqual(out["voice"], "aura-2-thalia-en")
+        self.assertEqual(calls[0]["url"], "https://api.deepgram.com/v1/speak")
+        self.assertEqual(calls[0]["params"], {"model": "aura-2-thalia-en", "encoding": "mp3"})
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Token dg-test-key")
+        self.assertIn("kilowatt", calls[0]["json"]["text"])
+
+    def test_cartesia_tts_calls_sonic3_and_sets_language(self) -> None:
+        calls: list[dict] = []
+
+        class FakeResp:
+            status_code = 200
+            content = b"ID3-cartesia-mp3"
+
+        def fake_post(url: str, **kwargs):
+            calls.append({"url": url, **kwargs})
+            return FakeResp()
+
+        with patch.object(tts_service._CLIENT, "post", side_effect=fake_post):
+            out_hi = tts_service.synthesize(
+                "दाम ₹58,000 है।",
+                provider="cartesia",
+                voice="Tessa (Cartesia)",
+                api_key="car-test-key",
+            )
+            out_en = tts_service.synthesize(
+                "JD Verified plan costs ₹12,000.",
+                provider="cartesia",
+                voice="Studio Woman (Cartesia)",
+                api_key="car-test-key",
+                language="en",
+            )
+
+        self.assertEqual(out_hi["audio"], b"ID3-cartesia-mp3")
+        self.assertEqual(calls[0]["url"], "https://api.cartesia.ai/tts/bytes")
+        self.assertEqual(calls[0]["headers"]["Authorization"], "Bearer car-test-key")
+        self.assertEqual(calls[0]["json"]["model_id"], "sonic-3")
+        self.assertEqual(
+            calls[0]["json"]["voice"],
+            {"mode": "id", "id": "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"},
+        )
+        self.assertEqual(calls[0]["json"]["language"], "hi")
+        self.assertIn("रुपये", calls[0]["json"]["transcript"])
+
+        self.assertEqual(out_en["audio"], b"ID3-cartesia-mp3")
+        self.assertEqual(calls[1]["json"]["language"], "en")
+        self.assertEqual(
+            calls[1]["json"]["voice"],
+            {"mode": "id", "id": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"},
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

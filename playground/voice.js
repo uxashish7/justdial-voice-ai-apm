@@ -67,6 +67,8 @@ function authHeaders(extra) {
   if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
   if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
   if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
+  if (state.keys.deepgram) h["X-Deepgram-Key"] = state.keys.deepgram;
+  if (state.keys.cartesia) h["X-Cartesia-Key"] = state.keys.cartesia;
   if (state.keys.vobiz_auth_id) h["X-Vobiz-Auth-Id"] = state.keys.vobiz_auth_id;
   if (state.keys.vobiz_auth_token) h["X-Vobiz-Auth-Token"] = state.keys.vobiz_auth_token;
   if (state.keys.vobiz_from) h["X-Vobiz-From"] = state.keys.vobiz_from;
@@ -1163,6 +1165,8 @@ function initSettings() {
   $("settingsBtn").addEventListener("click", () => {
     $("k_openai").value = state.keys.openai || ""; $("k_gemini").value = state.keys.gemini || "";
     $("k_elevenlabs").value = state.keys.elevenlabs || "";
+    if ($("k_deepgram")) $("k_deepgram").value = state.keys.deepgram || "";
+    if ($("k_cartesia")) $("k_cartesia").value = state.keys.cartesia || "";
     if ($("k_vobiz_auth_id")) $("k_vobiz_auth_id").value = state.keys.vobiz_auth_id || "";
     if ($("k_vobiz_auth_token")) $("k_vobiz_auth_token").value = state.keys.vobiz_auth_token || "";
     if ($("k_vobiz_from")) $("k_vobiz_from").value = state.keys.vobiz_from || "";
@@ -1172,9 +1176,12 @@ function initSettings() {
   dlg.addEventListener("close", () => {
     if (dlg.returnValue !== "save") return;
     state.keys = {
+      ...state.keys,
       openai: $("k_openai").value.trim(),
       gemini: $("k_gemini").value.trim(),
       elevenlabs: $("k_elevenlabs").value.trim(),
+      deepgram: $("k_deepgram") ? $("k_deepgram").value.trim() : (state.keys.deepgram || ""),
+      cartesia: $("k_cartesia") ? $("k_cartesia").value.trim() : (state.keys.cartesia || ""),
       vobiz_auth_id: $("k_vobiz_auth_id") ? $("k_vobiz_auth_id").value.trim() : (state.keys.vobiz_auth_id || ""),
       vobiz_auth_token: $("k_vobiz_auth_token") ? $("k_vobiz_auth_token").value.trim() : (state.keys.vobiz_auth_token || ""),
       vobiz_from: $("k_vobiz_from") ? $("k_vobiz_from").value.trim() : (state.keys.vobiz_from || ""),

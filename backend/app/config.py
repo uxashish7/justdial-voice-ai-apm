@@ -39,6 +39,8 @@ KEY_REGISTRY = {
     "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "elevenlabs": "ELEVENLABS_API_KEY",
+    "deepgram": "DEEPGRAM_API_KEY",
+    "cartesia": "CARTESIA_API_KEY",
 }
 
 

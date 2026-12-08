@@ -17,11 +17,13 @@ from app import audio
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 _CLIENT = httpx.Client(timeout=_TIMEOUT)
 
-PROVIDERS = ("openai", "gemini", "elevenlabs")
+PROVIDERS = ("openai", "gemini", "elevenlabs", "deepgram", "cartesia")
 _OPENAI_MODEL = "gpt-4o-mini-tts"
 _GEMINI_MODEL = "gemini-3.8-flash-lite-tts"
 _ELEVEN_FLASH = "eleven_flash_v2_5"
 _ELEVEN_MULTI = "eleven_multilingual_v2"
+_DEEPGRAM_MODEL = "aura-2"
+_CARTESIA_MODEL = "sonic-3"
 
 # voice options surfaced to the frontend.
 VOICES = {
@@ -31,6 +33,20 @@ VOICES = {
         "Sarah", "Roger", "Laura",
         "Anika (Indian)", "Monika (Indian)", "Rivan (Indian)",
     ],
+    "deepgram": [
+        "aura-2-asteria-en",
+        "aura-2-thalia-en",
+        "aura-2-orion-en",
+        "aura-2-arcas-en",
+    ],
+    "cartesia": [
+        "Tessa (Cartesia)",
+        "Studio Woman (Cartesia)",
+    ],
+}
+_CARTESIA_VOICE_IDS = {
+    "Tessa (Cartesia)": "6ccbfb76-1fc6-48f7-b71d-91ac6298247b",
+    "Studio Woman (Cartesia)": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4",
 }
 _ELEVEN_VOICE_IDS = {
     "Sarah": "EXAVITQu4vr4xnSDxMaL",
@@ -180,7 +196,13 @@ def normalize_for_speech(text: str, language: str | None = None) -> str:
 
 
 def _key(provider: str, override: str | None) -> str:
-    env = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}[provider]
+    env = {
+        "openai": "OPENAI_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "elevenlabs": "ELEVENLABS_API_KEY",
+        "deepgram": "DEEPGRAM_API_KEY",
+        "cartesia": "CARTESIA_API_KEY",
+    }[provider]
     key = override or os.getenv(env)
     if not key:
         raise RuntimeError(f"Missing {provider} API key for TTS.")
@@ -188,7 +210,8 @@ def _key(provider: str, override: str | None) -> str:
 
 
 def _default_voice(provider: str, voice: str | None) -> str:
-    return voice if voice and voice in (VOICES[provider] + list(_ELEVEN_VOICE_IDS)) else VOICES[provider][0]
+    allowed = VOICES[provider] + (list(_ELEVEN_VOICE_IDS) if provider == "elevenlabs" else [])
+    return voice if voice and voice in allowed else VOICES[provider][0]
 
 
 def _openai(text: str, voice: str, key: str) -> tuple[bytes, str]:
@@ -240,6 +263,42 @@ def _gemini(text: str, voice: str, key: str) -> tuple[bytes, str]:
     return audio.pcm_to_mp3(pcm, sample_rate=24000)
 
 
+def _deepgram(text: str, voice: str, key: str) -> tuple[bytes, str]:
+    """Synthesize speech with Deepgram Aura-2 TTS."""
+    r = _CLIENT.post(
+        "https://api.deepgram.com/v1/speak",
+        params={"model": voice, "encoding": "mp3"},
+        headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
+        json={"text": text},
+    )
+    if r.status_code >= 400:
+        raise RuntimeError(f"Deepgram TTS {r.status_code}: {r.text[:200]}")
+    return r.content, "audio/mpeg"
+
+
+def _cartesia(text: str, voice: str, key: str, *, is_hi: bool = False) -> tuple[bytes, str]:
+    """Synthesize speech with Cartesia Sonic-3 TTS."""
+    vid = _CARTESIA_VOICE_IDS.get(voice, voice)
+    r = _CLIENT.post(
+        "https://api.cartesia.ai/tts/bytes",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Cartesia-Version": "2025-04-16",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model_id": _CARTESIA_MODEL,
+            "transcript": text,
+            "voice": {"mode": "id", "id": vid},
+            "language": "hi" if is_hi else "en",
+            "output_format": {"container": "mp3", "sample_rate": 44100, "bit_rate": 128000},
+        },
+    )
+    if r.status_code >= 400:
+        raise RuntimeError(f"Cartesia TTS {r.status_code}: {r.text[:200]}")
+    return r.content, "audio/mpeg"
+
+
 def synthesize(
     text: str,
     provider: str,
@@ -263,7 +322,9 @@ def synthesize(
     t0 = time.perf_counter()
     if provider == "elevenlabs":
         data, media = _elevenlabs(spoken, v, key, is_hi=is_hi, language_code=el_lang)
+    elif provider == "cartesia":
+        data, media = _cartesia(spoken, v, key, is_hi=is_hi)
     else:
-        data, media = {"openai": _openai, "gemini": _gemini}[provider](spoken, v, key)
+        data, media = {"openai": _openai, "gemini": _gemini, "deepgram": _deepgram}[provider](spoken, v, key)
     return {"audio": data, "media_type": media, "voice": v,
             "tts_ms": round((time.perf_counter() - t0) * 1000.0, 2)}

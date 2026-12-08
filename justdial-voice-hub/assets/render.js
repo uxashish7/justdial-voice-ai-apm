@@ -581,7 +581,7 @@ export function renderSupport(catalog) {
     );
   }
 
-  // Contact band
+  // Contact & 24/7 Voice AI Hotline band
   app().append(
     el("section", { class: "section" }, [
       el("div", { class: "container" }, [
@@ -591,7 +591,11 @@ export function renderSupport(catalog) {
             <p>Sales: ${escapeHtml(c.contact?.sales || "")} &middot; Support: ${escapeHtml(
             c.contact?.support || ""
           )} &middot; ${escapeHtml(c.contact?.phone || "")}</p>
-            <a href="products.html" class="btn btn-light">Browse products ${icon("arrow")}</a>`,
+            <p style="margin-top:8px;opacity:.92"><strong>24/7 Voice AI Hotline (Vobiz India):</strong> +91 8064264631 &middot; Instant callback or phone walkthrough (Caller PIN shown in the Voice Console)</p>
+            <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:16px">
+              <a href="playground/voice.html" class="btn btn-light">Call me now / Voice Agent ${icon("arrow")}</a>
+              <a href="products.html" class="btn btn-outline">Browse products ${icon("arrow")}</a>
+            </div>`,
         }),
       ]),
     ])

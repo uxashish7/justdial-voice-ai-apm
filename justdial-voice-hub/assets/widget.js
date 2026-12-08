@@ -27,6 +27,8 @@
     if (k.openai) h["X-OpenAI-Key"] = k.openai;
     if (k.gemini) h["X-Gemini-Key"] = k.gemini;
     if (k.elevenlabs) h["X-ElevenLabs-Key"] = k.elevenlabs;
+    if (k.deepgram) h["X-Deepgram-Key"] = k.deepgram;
+    if (k.cartesia) h["X-Cartesia-Key"] = k.cartesia;
     return h;
   }
 
@@ -195,7 +197,7 @@
       '</div>' +
 
       '<div class="sec"><h5>Speech in (ASR)</h5>' +
-        '<label>Provider<select id="s-asr">' + opt(["openai", "gemini", "elevenlabs"], c.asr) + '</select></label>' +
+        '<label>Provider<select id="s-asr">' + opt(["openai", "gemini", "elevenlabs", "deepgram"], c.asr) + '</select></label>' +
         '<label>Recognition language<select id="s-asrlang">' +
           opt(["en", "auto", "ta", "hi", "te", "ml", "kn", "es", "fr", "de", "ja", "zh", "ar", "pt", "ru"], c.asr_language,
             { en: "English", auto: "Auto-detect", ta: "Tamil", hi: "Hindi", te: "Telugu", ml: "Malayalam", kn: "Kannada", es: "Spanish", fr: "French", de: "German", ja: "Japanese", zh: "Chinese", ar: "Arabic", pt: "Portuguese", ru: "Russian" }) + '</select></label>' +
@@ -204,7 +206,7 @@
       '</div>' +
 
       '<div class="sec"><h5>Speech out (TTS)</h5>' +
-        '<div class="row"><label>Provider<select id="s-tts">' + opt(["openai", "gemini", "elevenlabs"], c.tts) + '</select></label>' +
+        '<div class="row"><label>Provider<select id="s-tts">' + opt(["openai", "gemini", "elevenlabs", "deepgram", "cartesia"], c.tts) + '</select></label>' +
         '<label>Voice<select id="s-voice"></select></label></div>' +
         '<label>Playback buffer (ms)<input type="number" id="s-buffer" min="0" max="800" step="10" value="' + c.buffer + '"></label>' +
         '<label>Barge-in (interrupt)<select id="s-barge">' +
@@ -216,6 +218,8 @@
         '<label>OpenAI key<input type="password" id="s-koa" placeholder="sk-..." value="' + esc(k.openai || "") + '"></label>' +
         '<label>Gemini key<input type="password" id="s-kge" placeholder="AIza..." value="' + esc(k.gemini || "") + '"></label>' +
         '<label>ElevenLabs key<input type="password" id="s-kel" placeholder="sk_... (optional; or use Browser ASR/TTS)" value="' + esc(k.elevenlabs || "") + '"></label>' +
+        '<label>Deepgram key (optional)<input type="password" id="s-kdg" placeholder="dg-... (nova-3 ASR / aura-2 TTS)" value="' + esc(k.deepgram || "") + '"></label>' +
+        '<label>Cartesia key (optional)<input type="password" id="s-kct" placeholder="sk_car_... (sonic-3 TTS)" value="' + esc(k.cartesia || "") + '"></label>' +
         '<div class="hintv">Gemini is needed for RAG + Gemini LLM; Browser ASR/TTS works with zero ElevenLabs key. Stored only in this browser (blank = server keys).</div>' +
       '</div>' +
 
@@ -265,7 +269,13 @@
     // connection + keys
     var base = val("#s-base").trim();
     if (base) localStorage.setItem(LS_BASE, base.replace(/\/+$/, "")); else localStorage.removeItem(LS_BASE);
-    var keys = { openai: val("#s-koa").trim(), gemini: val("#s-kge").trim(), elevenlabs: val("#s-kel").trim() };
+    var keys = Object.assign({}, loadKeys(), {
+      openai: val("#s-koa").trim(),
+      gemini: val("#s-kge").trim(),
+      elevenlabs: val("#s-kel").trim(),
+      deepgram: val("#s-kdg").trim(),
+      cartesia: val("#s-kct").trim(),
+    });
     localStorage.setItem(LS_KEYS, JSON.stringify(keys));
 
     settingsEl.classList.remove("open");

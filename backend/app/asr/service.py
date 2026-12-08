@@ -32,10 +32,11 @@ def _clean_transcript(text: str) -> str:
 _TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 _CLIENT = httpx.Client(timeout=_TIMEOUT)
 
-PROVIDERS = ("openai", "gemini", "elevenlabs")
+PROVIDERS = ("openai", "gemini", "elevenlabs", "deepgram")
 _OPENAI_MODEL = "gpt-4o-transcribe"
 _GEMINI_MODEL = "gemini-3.5-flash-lite"
 _ELEVEN_MODEL = "scribe_v1"
+_DEEPGRAM_MODEL = "nova-3"
 
 DEFAULT_LANGUAGE = "en"
 AUTO = "auto"
@@ -59,7 +60,12 @@ def _norm_lang(language: str | None) -> str | None:
 
 
 def _key(provider: str, override: str | None) -> str:
-    env = {"openai": "OPENAI_API_KEY", "gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}[provider]
+    env = {
+        "openai": "OPENAI_API_KEY",
+        "gemini": "GEMINI_API_KEY",
+        "elevenlabs": "ELEVENLABS_API_KEY",
+        "deepgram": "DEEPGRAM_API_KEY",
+    }[provider]
     key = override or os.getenv(env)
     if not key:
         raise RuntimeError(f"Missing {provider} API key for ASR.")
@@ -129,6 +135,25 @@ def _gemini(wav: bytes, key: str, lang: str | None) -> str:
     return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
 
 
+def _deepgram(wav: bytes, key: str, lang: str | None) -> str:
+    params: dict[str, str] = {"model": _DEEPGRAM_MODEL, "smart_format": "true"}
+    if lang:
+        params["language"] = lang
+    else:
+        params["detect_language"] = "true"
+    r = _CLIENT.post(
+        "https://api.deepgram.com/v1/listen",
+        params=params,
+        headers={"Authorization": f"Token {key}", "Content-Type": "audio/wav"},
+        content=wav,
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Deepgram ASR error {r.status_code}: {r.text[:200]}")
+    chans = (r.json().get("results") or {}).get("channels") or [{}]
+    alts = chans[0].get("alternatives") or [{}]
+    return str(alts[0].get("transcript") or "").strip()
+
+
 def transcribe(raw_audio: bytes, provider: str, api_key: str | None = None,
                language: str | None = DEFAULT_LANGUAGE) -> dict:
     if provider not in PROVIDERS:
@@ -137,7 +162,7 @@ def transcribe(raw_audio: bytes, provider: str, api_key: str | None = None,
     wav = audio.to_wav(raw_audio)
     key = _key(provider, api_key)
     lang = _norm_lang(language)
-    raw = {"openai": _openai, "gemini": _gemini, "elevenlabs": _elevenlabs}[provider](wav, key, lang)
+    raw = {"openai": _openai, "gemini": _gemini, "elevenlabs": _elevenlabs, "deepgram": _deepgram}[provider](wav, key, lang)
     text = _clean_transcript(raw)
     return {
         "text": text,
