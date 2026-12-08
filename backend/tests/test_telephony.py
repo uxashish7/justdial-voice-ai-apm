@@ -1,0 +1,159 @@
+"""Unit tests for phone caller PIN gate and Twilio Gather/Play telephony bridge."""
+from __future__ import annotations
+
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from unittest.mock import AsyncMock, patch
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.telephony import twilio_bridge
+from app.tools import cart_store, jd_ops_store, registry as tools_registry
+
+
+class TelephonyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        cart_store.clear("tel-CA100")
+        jd_ops_store.clear_ops("tel-CA100")
+        cart_store.clear("voice-web1")
+        jd_ops_store.clear_ops("voice-web1")
+
+    def test_caller_pin_gate_and_web_sessions(self) -> None:
+        # Read-only lookup works on tel- session before PIN verification
+        res_ro = tools_registry.dispatch(
+            "lookup_verified_quotes", {"city": "Pune", "category": "solar"}, "tel-CA100"
+        )
+        self.assertGreaterEqual(res_ro.get("count", 0), 1)
+
+        # Write tools are blocked on tel- sessions before PIN verification
+        res_cart = tools_registry.dispatch(
+            "add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth"}, "tel-CA100"
+        )
+        self.assertTrue(res_cart.get("auth_required"))
+
+        res_tkt = tools_registry.dispatch(
+            "create_support_ticket",
+            {"business_name": "Royal Electronics", "issue_type": "billing_dispute", "summary": "Overcharged"},
+            "tel-CA100",
+        )
+        self.assertTrue(res_tkt.get("auth_required"))
+
+        # Wrong PIN stays locked; valid PIN unlocks writes
+        with patch.dict("os.environ", {"PHONE_DEMO_PIN": "1234"}):
+            bad_pin = tools_registry.dispatch("verify_caller_pin", {"pin": "9999"}, "tel-CA100")
+            self.assertFalse(bad_pin.get("verified"))
+            ok_pin = tools_registry.dispatch("verify_caller_pin", {"pin": "1 2 3 4"}, "tel-CA100")
+            self.assertTrue(ok_pin.get("verified"))
+
+        res_cart_ok = tools_registry.dispatch(
+            "add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth"}, "tel-CA100"
+        )
+        self.assertIn("added", res_cart_ok)
+
+        # Web sessions (voice- / pg-) remain unrestricted
+        web_res = tools_registry.dispatch(
+            "add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth"}, "voice-web1"
+        )
+        self.assertIn("added", web_res)
+
+    def test_twiml_gather_and_audio_clip(self) -> None:
+        client = TestClient(app)
+        fake_mp3 = b"ID3-fake-mp3-bytes"
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+
+        with patch.object(
+            twilio_bridge.tts_service,
+            "synthesize",
+            return_value={"audio": fake_mp3, "media_type": "audio/mpeg", "voice": "Sarah", "tts_ms": 12.0},
+        ):
+            r_twiml = client.post(
+                "/telephony/twiml",
+                data={"CallSid": "CA100"},
+                headers={**headers, "x-elevenlabs-key": "el-test"},
+            )
+            self.assertEqual(r_twiml.status_code, 200)
+            root = ET.fromstring(r_twiml.text)
+            gather = root.find("Gather")
+            self.assertIsNotNone(gather)
+            self.assertEqual(gather.attrib["input"], "speech")
+            self.assertEqual(gather.attrib["bargeIn"], "true")
+            self.assertTrue(gather.attrib["action"].startswith("https://"))
+            play = gather.find("Play")
+            self.assertIsNotNone(play)
+            self.assertTrue(play.text.startswith("https://justdial-voice-api-production.up.railway.app/telephony/audio/"))
+
+            clip_path = "/" + play.text.split("://", 1)[1].split("/", 1)[1]
+            r_audio = client.get(clip_path)
+            self.assertEqual(r_audio.status_code, 200)
+            self.assertEqual(r_audio.content, fake_mp3)
+            self.assertEqual(r_audio.headers["content-type"], "audio/mpeg")
+
+            fake_chat = {
+                "text": "JD Sixer Pack starts at 6000 rupees per month.",
+                "meta": {"tool_calls": [{"name": "product_info", "ms": 1.2}]},
+            }
+            with patch.object(twilio_bridge, "run_batch", AsyncMock(return_value=fake_chat)):
+                r_gath = client.post(
+                    "/telephony/gather",
+                    data={"CallSid": "CA100", "SpeechResult": "Tell me JD Sixer Pack price"},
+                    headers={**headers, "x-elevenlabs-key": "el-test", "x-gemini-key": "gm-test"},
+                )
+            self.assertEqual(r_gath.status_code, 200)
+            g_root = ET.fromstring(r_gath.text)
+            g_el = g_root.find("Gather")
+            self.assertIsNotNone(g_el)
+            self.assertTrue(g_el.attrib["action"].startswith("https://"))
+            self.assertIsNotNone(g_el.find("Play"))
+
+        r_log = client.get("/telephony/call_log", params={"call_sid": "CA100"})
+        self.assertEqual(r_log.status_code, 200)
+        log_data = r_log.json()
+        self.assertEqual(len(log_data["turns"]), 1)
+        self.assertEqual(log_data["turns"][0]["tools"], ["product_info"])
+
+    def test_outbound_call_uses_call_token_without_key_leak(self) -> None:
+        client = TestClient(app)
+        posted: list[dict] = []
+
+        class FakeTwilioResp:
+            status_code = 201
+
+            @staticmethod
+            def json() -> dict:
+                return {"sid": "CA999", "status": "queued"}
+
+        async def fake_post(url: str, auth=None, data=None):
+            posted.append({"url": url, "auth": auth, "data": dict(data or {})})
+            return FakeTwilioResp()
+
+        mock_http = AsyncMock()
+        mock_http.post = AsyncMock(side_effect=fake_post)
+
+        secret_gem = "AIzaTestSecretNeverLeakInTwimlUrl"
+        with patch.object(twilio_bridge._HTTP, "get", return_value=mock_http):
+            r = client.post(
+                "/telephony/call",
+                json={"to_number": "+919876543210", "preset": "hinglish", "knowledge": "rag"},
+                headers={
+                    "host": "justdial-voice-api-production.up.railway.app",
+                    "x-forwarded-proto": "https",
+                    "x-gemini-key": secret_gem,
+                    "x-twilio-sid": "AC0001",
+                    "x-twilio-token": "tok0001",
+                    "x-twilio-from": "+14155550100",
+                },
+            )
+        self.assertEqual(r.status_code, 200)
+        body = r.json()
+        self.assertEqual(body["call_sid"], "CA999")
+        twiml_url = posted[0]["data"]["Url"]
+        self.assertTrue(twiml_url.startswith("https://justdial-voice-api-production.up.railway.app/telephony/twiml?call_token="))
+        self.assertNotIn(secret_gem, twiml_url)
+        token = twiml_url.split("call_token=", 1)[1]
+        self.assertEqual(twilio_bridge._get_ctx(token)["gemini_key"], secret_gem)
+
+
+if __name__ == "__main__":
+    unittest.main()

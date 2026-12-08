@@ -27,6 +27,7 @@ from app.llm.orchestrator import (
 from app.tools import cart_store, jd_ops_store
 from app.tools import registry as tools_registry
 from app.live.gemini_live import GeminiLiveRelay
+from app.telephony.twilio_bridge import router as telephony_router
 from app.tts import service as tts_service
 
 @asynccontextmanager
@@ -49,6 +50,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Justdial Voice Agent API", version="0.1.0", lifespan=lifespan)
+app.include_router(telephony_router)
 
 app.add_middleware(
     CORSMiddleware,

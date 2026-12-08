@@ -7,6 +7,7 @@ from __future__ import annotations
 
 _leads: dict[str, list[dict]] = {}
 _tickets: dict[str, list[dict]] = {}
+_phone_verified: dict[str, bool] = {}
 
 
 def get_leads(session_id: str) -> list[dict]:
@@ -29,6 +30,15 @@ def add_ticket(session_id: str, ticket: dict) -> list[dict]:
     return list(items)
 
 
+def is_phone_verified(session_id: str) -> bool:
+    return bool(_phone_verified.get(session_id, False))
+
+
+def set_phone_verified(session_id: str, verified: bool = True) -> None:
+    _phone_verified[session_id] = bool(verified)
+
+
 def clear_ops(session_id: str) -> None:
     _leads[session_id] = []
     _tickets[session_id] = []
+    _phone_verified.pop(session_id, None)

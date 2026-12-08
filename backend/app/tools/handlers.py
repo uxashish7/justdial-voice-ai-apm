@@ -4,6 +4,7 @@ dict. Pricing is computed from catalog tiers; cart/ops state never mutates in pl
 from __future__ import annotations
 
 import json
+import os
 import re
 import uuid
 from functools import lru_cache
@@ -331,3 +332,18 @@ def lookup_verified_quotes(
         for r in out[:3]
     )
     return {"count": len(out), "listings": out, "message": f"Found {len(out)} verified listing(s): {summary}."}
+
+
+# ---- 15. verify caller PIN (phone sessions) ----
+def verify_caller_pin(session_id: str, pin: str) -> dict:
+    expected = (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip()
+    given = re.sub(r"\D+", "", str(pin or "").strip())
+    if not given:
+        return {"verified": False, "error": "Missing 4-digit PIN. Ask the caller for their 4-digit demo PIN."}
+    if given == expected:
+        ops.set_phone_verified(session_id, True)
+        return {
+            "verified": True,
+            "message": "Caller PIN verified. Cart, checkout, lead logging, and support ticket actions are now unlocked for this call.",
+        }
+    return {"verified": False, "error": "Invalid PIN. Please ask the caller for the 4-digit demo PIN (1234)."}

@@ -10,6 +10,12 @@ from dataclasses import dataclass
 from typing import Callable
 
 from app.tools import handlers as H
+from app.tools import jd_ops_store as ops
+
+_PHONE_PROTECTED_TOOLS = frozenset({
+    "add_to_cart", "remove_item", "checkout_item", "checkout",
+    "clear_cart", "qualify_and_log_lead", "create_support_ticket",
+})
 
 
 @dataclass(frozen=True)
@@ -99,6 +105,12 @@ TOOLS: tuple[ToolSpec, ...] = (
                              "description": "Sort by rating descending or price ascending."},
              }),
              H.lookup_verified_quotes, False),
+    ToolSpec("verify_caller_pin",
+             "Verify a phone caller's 4-digit PIN before modifying cart, placing orders, logging CRM leads, or creating support tickets.",
+             _schema({
+                 "pin": {"type": "string", "description": "4-digit caller PIN spoken by the caller (demo PIN: 1234)."},
+             }, ["pin"]),
+             H.verify_caller_pin, True),
 )
 
 _BY_NAME = {t.name: t for t in TOOLS}
@@ -136,6 +148,15 @@ def dispatch(name: str, args: dict, session_id: str) -> dict:
     spec = _BY_NAME.get(name)
     if not spec:
         return {"error": f"Unknown tool '{name}'."}
+    if (
+        session_id.startswith("tel-")
+        and name in _PHONE_PROTECTED_TOOLS
+        and not ops.is_phone_verified(session_id)
+    ):
+        return {
+            "auth_required": True,
+            "error": "Caller PIN required. Ask the caller for their 4-digit demo PIN (1234) and call verify_caller_pin first.",
+        }
     kwargs = dict(args or {})
     try:
         if spec.needs_session:

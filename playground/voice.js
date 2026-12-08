@@ -67,6 +67,9 @@ function authHeaders(extra) {
   if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
   if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
   if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
+  if (state.keys.twilio_sid) h["X-Twilio-Sid"] = state.keys.twilio_sid;
+  if (state.keys.twilio_token) h["X-Twilio-Token"] = state.keys.twilio_token;
+  if (state.keys.twilio_from) h["X-Twilio-From"] = state.keys.twilio_from;
   return h;
 }
 
@@ -379,44 +382,137 @@ function escHtml(s) {
   return String(s ?? "").replace(/[<>&"']/g, (m) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[m]));
 }
 
-async function refreshVoiceCartAndOps() {
+function renderCartData(d) {
   const cartBox = $("voiceCart");
-  const opsBox = $("voiceOps");
-  if (cartBox) {
-    try {
-      const d = await (await fetch(BASE + "/cart?session_id=" + encodeURIComponent(state.session))).json();
-      const items = d.items || [];
-      if (!items.length) {
-        cartBox.innerHTML = "<em>empty</em>";
-      } else {
-        cartBox.innerHTML = items.map((i) =>
-          `<div class="cline"><span>${escHtml(i.product_name)} · ${escHtml(i.tier)} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
-        ).join("") + `<div class="ctotal"><span>Monthly</span><span>₹${Number(d.monthly_total).toLocaleString("en-IN")}/mo</span></div>`;
-      }
-    } catch {}
+  if (!cartBox || !d) return;
+  const items = d.items || [];
+  if (!items.length) {
+    cartBox.innerHTML = "<em>empty</em>";
+  } else {
+    cartBox.innerHTML = items.map((i) =>
+      `<div class="cline"><span>${escHtml(i.product_name)} · ${escHtml(i.tier)} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
+    ).join("") + `<div class="ctotal"><span>Monthly</span><span>₹${Number(d.monthly_total || 0).toLocaleString("en-IN")}/mo</span></div>`;
   }
-  if (opsBox) {
+}
+
+function renderOpsData(d) {
+  const opsBox = $("voiceOps");
+  if (!opsBox || !d) return;
+  const leads = d.leads || [];
+  const tickets = d.tickets || [];
+  if (!leads.length && !tickets.length) {
+    opsBox.innerHTML = "<em>no leads/tickets</em>";
+  } else {
+    const lHtml = leads.map((l) => {
+      const cls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
+      const budget = l.budget_inr != null ? ` · ₹${Number(l.budget_inr).toLocaleString("en-IN")}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(l.lead_id)}</span><span class="${cls}">${escHtml(l.intent_score)} intent</span></div>` +
+        `<div class="ops-sub">${escHtml(l.caller_name)} · ${escHtml(l.category)} (${escHtml(l.city_pincode)})${budget}</div></div>`;
+    });
+    const tHtml = tickets.map((t) => {
+      const kyc = t.kyc_doc_type ? ` · ${escHtml(t.kyc_doc_type)}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(t.ticket_id)}</span><span class="ops-tag">${escHtml(t.issue_type)}</span></div>` +
+        `<div class="ops-sub">${escHtml(t.business_name)}${kyc} — ${escHtml(t.summary)}</div></div>`;
+    });
+    opsBox.innerHTML = [...lHtml, ...tHtml].join("");
+  }
+}
+
+async function refreshVoiceCartAndOps() {
+  if ($("voiceCart")) {
+    try { renderCartData(await (await fetch(BASE + "/cart?session_id=" + encodeURIComponent(state.session))).json()); } catch {}
+  }
+  if ($("voiceOps")) {
+    try { renderOpsData(await (await fetch(BASE + "/ops?session_id=" + encodeURIComponent(state.session))).json()); } catch {}
+  }
+}
+
+let callPollTimer = null;
+async function refreshTelephonyStatus() {
+  if (!$("telBadge")) return;
+  try {
+    const d = await (await fetch(BASE + "/telephony/status", { headers: authHeaders() })).json();
+    $("telBadge").textContent = d.configured ? `Ready (${d.mode})` : "Not configured";
+    $("telBadge").className = "pill " + (d.configured ? "pill-ok" : "pill-muted");
+    if ($("telNumber")) $("telNumber").textContent = d.phone_number_masked || "";
+    if ($("telPin") && d.demo_pin) $("telPin").textContent = d.demo_pin;
+  } catch {
+    $("telBadge").textContent = "Unavailable";
+    $("telBadge").className = "pill pill-muted";
+  }
+}
+
+function renderCallLog(d) {
+  const box = $("callLog");
+  if (!box) return;
+  const turns = (d && d.turns) || [];
+  if (!turns.length) {
+    box.innerHTML = "<em>waiting for caller speech...</em>";
+    return;
+  }
+  const badge = d.verified ? '<div class="ops-tag ops-tag-high">PIN Verified</div>' : '<div class="ops-tag">Read-only (PIN unverified)</div>';
+  box.innerHTML = badge + turns.map((t) => {
+    const tools = (t.tools && t.tools.length) ? ` <span class="ops-tag">${escHtml(t.tools.join(", "))}</span>` : "";
+    return `<div class="ops-item"><div class="ops-sub"><b>Caller:</b> ${escHtml(t.speech || "")}</div>` +
+      `<div class="ops-sub"><b>Agent:</b> ${escHtml(t.reply || "")}${tools}</div></div>`;
+  }).join("");
+  if (d.cart && ((d.cart.items && d.cart.items.length) || d.verified)) renderCartData(d.cart);
+  if (d.ops && ((d.ops.leads && d.ops.leads.length) || (d.ops.tickets && d.ops.tickets.length))) renderOpsData(d.ops);
+}
+
+function pollCallLog(callSid) {
+  if (callPollTimer) { clearInterval(callPollTimer); callPollTimer = null; }
+  let polls = 0;
+  const tick = async () => {
+    polls += 1;
     try {
-      const d = await (await fetch(BASE + "/ops?session_id=" + encodeURIComponent(state.session))).json();
-      const leads = d.leads || [];
-      const tickets = d.tickets || [];
-      if (!leads.length && !tickets.length) {
-        opsBox.innerHTML = "<em>no leads/tickets</em>";
-      } else {
-        const lHtml = leads.map((l) => {
-          const cls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
-          const budget = l.budget_inr != null ? ` · ₹${Number(l.budget_inr).toLocaleString("en-IN")}` : "";
-          return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(l.lead_id)}</span><span class="${cls}">${escHtml(l.intent_score)} intent</span></div>` +
-            `<div class="ops-sub">${escHtml(l.caller_name)} · ${escHtml(l.category)} (${escHtml(l.city_pincode)})${budget}</div></div>`;
-        });
-        const tHtml = tickets.map((t) => {
-          const kyc = t.kyc_doc_type ? ` · ${escHtml(t.kyc_doc_type)}` : "";
-          return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(t.ticket_id)}</span><span class="ops-tag">${escHtml(t.issue_type)}</span></div>` +
-            `<div class="ops-sub">${escHtml(t.business_name)}${kyc} — ${escHtml(t.summary)}</div></div>`;
-        });
-        opsBox.innerHTML = [...lHtml, ...tHtml].join("");
-      }
+      const d = await (await fetch(BASE + "/telephony/call_log?call_sid=" + encodeURIComponent(callSid))).json();
+      renderCallLog(d);
     } catch {}
+    if (polls >= 36 && callPollTimer) {
+      clearInterval(callPollTimer);
+      callPollTimer = null;
+    }
+  };
+  tick();
+  callPollTimer = setInterval(tick, 2500);
+}
+
+async function triggerCallNow() {
+  const to = ($("callTo") && $("callTo").value || "").trim();
+  if (!to) { if ($("callStatus")) $("callStatus").textContent = "Enter target phone number in E.164 format (e.g. +919XXXXXXXXX)."; return; }
+  const btn = $("callNowBtn");
+  if (btn) btn.disabled = true;
+  if ($("callStatus")) $("callStatus").textContent = "Dialing via Twilio...";
+  try {
+    const activeBtn = document.querySelector("#presetsBar .preset-btn.active");
+    const preset = (activeBtn && activeBtn.dataset.preset) || loadSavedCfg().preset_id || "msme";
+    const know = document.querySelector("#knowledge .active")?.dataset.v || "rag";
+    const payload = {
+      to_number: to,
+      preset,
+      knowledge: know,
+      model_key: $("model")?.value || "gemini-flash",
+      voice: state.engine === "cascaded" ? ($("voice")?.value || "Sarah") : "Sarah",
+      tts_provider: $("tts")?.value || "elevenlabs",
+      asr_language: $("asrLang")?.value || (preset === "hinglish" ? "hi" : "en"),
+    };
+    const r = await fetch(BASE + "/telephony/call", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) {
+      if ($("callStatus")) $("callStatus").textContent = d.error || ("Call failed (" + r.status + ")");
+      return;
+    }
+    if ($("callStatus")) $("callStatus").textContent = `Call ${d.status} (${d.call_sid}) → ${d.to}`;
+    if (d.call_sid) pollCallLog(d.call_sid);
+  } catch (e) {
+    if ($("callStatus")) $("callStatus").textContent = "Call request failed: " + e.message;
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1066,18 +1162,29 @@ function initSettings() {
   const dlg = $("settings");
   $("settingsBtn").addEventListener("click", () => {
     $("k_openai").value = state.keys.openai || ""; $("k_gemini").value = state.keys.gemini || "";
-    $("k_elevenlabs").value = state.keys.elevenlabs || ""; $("apiBase").value = BASE;
+    $("k_elevenlabs").value = state.keys.elevenlabs || "";
+    if ($("k_twilio_sid")) $("k_twilio_sid").value = state.keys.twilio_sid || "";
+    if ($("k_twilio_token")) $("k_twilio_token").value = state.keys.twilio_token || "";
+    if ($("k_twilio_from")) $("k_twilio_from").value = state.keys.twilio_from || "";
+    $("apiBase").value = BASE;
     dlg.showModal();
   });
   dlg.addEventListener("close", () => {
     if (dlg.returnValue !== "save") return;
-    state.keys = { openai: $("k_openai").value.trim(), gemini: $("k_gemini").value.trim(), elevenlabs: $("k_elevenlabs").value.trim() };
+    state.keys = {
+      openai: $("k_openai").value.trim(),
+      gemini: $("k_gemini").value.trim(),
+      elevenlabs: $("k_elevenlabs").value.trim(),
+      twilio_sid: $("k_twilio_sid") ? $("k_twilio_sid").value.trim() : (state.keys.twilio_sid || ""),
+      twilio_token: $("k_twilio_token") ? $("k_twilio_token").value.trim() : (state.keys.twilio_token || ""),
+      twilio_from: $("k_twilio_from") ? $("k_twilio_from").value.trim() : (state.keys.twilio_from || ""),
+    };
     localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
     if ($("apiBase").value.trim()) {
       BASE = $("apiBase").value.trim().replace(/\/+$/, "");
       localStorage.setItem(LS_BASE, BASE);
     }
-    refreshHealth(); loadModels(); loadVoices();
+    refreshHealth(); refreshTelephonyStatus(); loadModels(); loadVoices();
   });
 }
 
@@ -1120,6 +1227,8 @@ function init() {
   applySavedControls();
   initSettings();
   if ($("bannerKeysBtn")) $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
+  if ($("callNowBtn")) $("callNowBtn").addEventListener("click", triggerCallNow);
+  refreshTelephonyStatus();
   Promise.all([refreshHealth(), loadModels(), loadVoices()]).then(() => {
     const saved = loadSavedCfg();
     if (!saved.system_prompt) {
