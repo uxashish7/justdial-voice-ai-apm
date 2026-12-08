@@ -33,7 +33,8 @@ router = APIRouter(prefix="/telephony", tags=["telephony"])
 
 TWILIO_MODE = (os.getenv("TWILIO_MODE", "gather") or "gather").strip() or "gather"
 _TTL_SEC = 900.0  # 15 minutes
-_GATHER_TIMEOUT_SEC = 11.5
+_GATHER_TIMEOUT_SEC = 14.0
+_MAX_POLL_ATTEMPTS = 15
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _HTTP = SharedAsyncClient(httpx.Timeout(30.0, connect=10.0))
 
@@ -42,6 +43,8 @@ _CALL_CONTEXTS: dict[str, tuple[float, dict[str, Any]]] = {}
 _CALLSID_TO_TOKEN: dict[str, tuple[float, str]] = {}
 _AUDIO_CLIPS: dict[str, tuple[float, bytes]] = {}
 _CALL_LOGS: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_TURN_STATES: dict[str, tuple[float, dict[str, Any]]] = {}
+_BG_TASKS: set[asyncio.Task[Any]] = set()
 
 _MSME_TOOLS = [
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
@@ -316,6 +319,40 @@ def _build_gather_url(base_url: str, call_token: str) -> str:
     return f"{base_url}/telephony/gather?{urlencode({'call_token': call_token})}"
 
 
+def _build_poll_url(base_url: str, turn_id: str, call_token: str, attempt: int) -> str:
+    params: dict[str, Any] = {"turn_id": turn_id, "attempt": attempt}
+    if call_token:
+        params["call_token"] = call_token
+    return f"{base_url}/telephony/poll?{urlencode(params)}"
+
+
+def _poll_xml(poll_url: str) -> str:
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        "<Response>"
+        '<Pause length="1"/>'
+        f'<Redirect method="POST">{_xml_esc(poll_url)}</Redirect>'
+        "</Response>"
+    )
+
+
+def _put_turn(turn_id: str, data: dict[str, Any]) -> None:
+    now = time.time()
+    with _LOCK:
+        _prune(_TURN_STATES, now)
+        _TURN_STATES[turn_id] = (now + _TTL_SEC, dict(data))
+
+
+def _get_turn(turn_id: str) -> dict[str, Any] | None:
+    if not turn_id:
+        return None
+    now = time.time()
+    with _LOCK:
+        _prune(_TURN_STATES, now)
+        item = _TURN_STATES.get(turn_id)
+        return dict(item[1]) if item else None
+
+
 def _xml_resp(xml_body: str) -> Response:
     return Response(content=xml_body, media_type="application/xml")
 
@@ -332,12 +369,15 @@ def telephony_status(request: Request) -> dict[str, Any]:
     }
 
 
-@router.get("/audio/{clip_id}.mp3")
-def telephony_audio(clip_id: str) -> Response:
+@router.api_route("/audio/{clip_id}.mp3", methods=["GET", "HEAD"])
+def telephony_audio(clip_id: str, request: Request) -> Response:
     clip = _get_clip(clip_id)
     if not clip:
         return Response(content="Audio clip expired or not found.", status_code=404, media_type="text/plain")
-    return Response(content=clip, media_type="audio/mpeg")
+    hdrs = {"Content-Length": str(len(clip))}
+    if request.method == "HEAD":
+        return Response(content=b"", media_type="audio/mpeg", headers=hdrs)
+    return Response(content=clip, media_type="audio/mpeg", headers=hdrs)
 
 
 @router.api_route("/twiml", methods=["GET", "POST"])
@@ -380,6 +420,58 @@ async def telephony_twiml(request: Request) -> Response:
     except Exception:
         logger.exception("Unhandled error in /telephony/twiml")
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
+
+
+async def _process_gather_turn(
+    turn_id: str,
+    call_sid: str,
+    speech: str,
+    req: ChatRequest,
+    base_url: str,
+    keys: dict[str, str],
+    ctx: dict[str, Any],
+    gather_lang: str,
+) -> None:
+    session_id = req.session_id
+    try:
+        async def _work() -> tuple[dict[str, Any], str]:
+            res = await run_batch(req)
+            txt = (res.get("text") or "").strip()
+            err_msg = res.get("error")
+            if not txt:
+                txt = f"Sorry, I ran into an issue: {err_msg}" if err_msg else "Sorry, could you repeat your question?"
+            twiml_inner = await _play_or_say_twiml(
+                txt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
+            )
+            return {**res, "_reply_text": txt}, twiml_inner
+
+        result, inner = await asyncio.wait_for(_work(), timeout=_GATHER_TIMEOUT_SEC)
+        reply_text = result["_reply_text"]
+        err = result.get("error")
+        tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
+        _append_call_log(call_sid, {
+            "ts": round(time.time(), 1),
+            "speech": speech,
+            "reply": reply_text,
+            "tools": tool_names,
+            "verified": jd_ops_store.is_phone_verified(session_id),
+            "error": err,
+        })
+        _put_turn(turn_id, {"status": "done", "inner": inner, "gather_lang": gather_lang})
+    except asyncio.TimeoutError:
+        logger.warning("Background telephony turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, call_sid)
+        _append_call_log(call_sid, {
+            "ts": round(time.time(), 1),
+            "speech": speech,
+            "reply": "(timed out — asked caller to repeat)",
+            "tools": [],
+            "verified": jd_ops_store.is_phone_verified(session_id),
+            "error": "timeout",
+        })
+        _put_turn(turn_id, {"status": "error", "gather_lang": gather_lang})
+    except Exception:
+        logger.exception("Unhandled error in background telephony turn %s", turn_id)
+        _put_turn(turn_id, {"status": "error", "gather_lang": gather_lang})
 
 
 @router.post("/gather")
@@ -435,45 +527,54 @@ async def telephony_gather(request: Request) -> Response:
             rerank=False,
         )
 
-        async def _run_and_synth() -> tuple[dict[str, Any], str]:
-            res = await run_batch(req)
-            txt = (res.get("text") or "").strip()
-            err_msg = res.get("error")
-            if not txt:
-                txt = f"Sorry, I ran into an issue: {err_msg}" if err_msg else "Sorry, could you repeat your question?"
-            twiml_inner = await _play_or_say_twiml(
-                txt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
-            )
-            return {**res, "_reply_text": txt}, twiml_inner
+        turn_id = secrets.token_urlsafe(12)
+        _put_turn(turn_id, {"status": "pending", "gather_lang": gather_lang})
+        task = asyncio.create_task(
+            _process_gather_turn(turn_id, call_sid, speech, req, base_url, keys, ctx, gather_lang)
+        )
+        _BG_TASKS.add(task)
+        task.add_done_callback(_BG_TASKS.discard)
 
-        try:
-            result, inner = await asyncio.wait_for(_run_and_synth(), timeout=_GATHER_TIMEOUT_SEC)
-        except asyncio.TimeoutError:
-            logger.warning("Telephony gather timed out after %.1fs for %s", _GATHER_TIMEOUT_SEC, call_sid)
-            _append_call_log(call_sid, {
-                "ts": round(time.time(), 1),
-                "speech": speech,
-                "reply": "(timed out — asked caller to repeat)",
-                "tools": [],
-                "verified": jd_ops_store.is_phone_verified(session_id),
-                "error": "timeout",
-            })
-            return _snag_xml(gather_url, gather_lang, "Sorry, that took too long. Please repeat your question.")
-
-        reply_text = result["_reply_text"]
-        err = result.get("error")
-        tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
-        _append_call_log(call_sid, {
-            "ts": round(time.time(), 1),
-            "speech": speech,
-            "reply": reply_text,
-            "tools": tool_names,
-            "verified": jd_ops_store.is_phone_verified(session_id),
-            "error": err,
-        })
-        return _xml_resp(_gather_xml(inner, gather_url, gather_lang))
+        poll_url = _build_poll_url(base_url, turn_id, call_token, 1)
+        return _xml_resp(_poll_xml(poll_url))
     except Exception:
         logger.exception("Unhandled error in /telephony/gather")
+        return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
+
+
+@router.api_route("/poll", methods=["GET", "POST"])
+async def telephony_poll(request: Request) -> Response:
+    base_url = _public_base(request)
+    call_token = ""
+    gather_lang = "en-IN"
+    try:
+        turn_id = request.query_params.get("turn_id") or ""
+        call_token = request.query_params.get("call_token") or ""
+        attempt_raw = request.query_params.get("attempt") or "1"
+        try:
+            attempt = max(1, int(attempt_raw))
+        except ValueError:
+            attempt = 1
+
+        ctx = _get_ctx(call_token, refresh=True)
+        gather_lang = _gather_lang(ctx)
+        gather_url = _build_gather_url(base_url, call_token)
+
+        turn = _get_turn(turn_id)
+        if not turn or turn.get("status") == "error":
+            return _snag_xml(gather_url, gather_lang)
+
+        turn_lang = str(turn.get("gather_lang") or gather_lang)
+        if turn.get("status") == "done":
+            return _xml_resp(_gather_xml(turn["inner"], gather_url, turn_lang))
+
+        if attempt >= _MAX_POLL_ATTEMPTS:
+            return _snag_xml(gather_url, turn_lang, "Sorry, that took too long. Please try asking again.")
+
+        next_poll_url = _build_poll_url(base_url, turn_id, call_token, attempt + 1)
+        return _xml_resp(_poll_xml(next_poll_url))
+    except Exception:
+        logger.exception("Unhandled error in /telephony/poll")
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
 
 
