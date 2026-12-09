@@ -56,7 +56,7 @@
       enabled_tools: c.enabled_tools && c.enabled_tools.length ? c.enabled_tools : null,
       asr: c.asr && c.asr !== "browser" ? c.asr : "elevenlabs",
       asr_language: c.asr_language || "en",
-      tts: c.tts || "elevenlabs", voice: c.voice || "Sarah",
+      tts: c.tts || "elevenlabs", voice: c.voice || "Monika (Indian)",
       endpoint: c.endpoint || 450, buffer: c.buffer != null ? c.buffer : 120,
       barge: c.barge || "medium",
     };
@@ -250,7 +250,8 @@
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function syncVoiceSel(want) {
     var prov = settingsEl.querySelector("#s-tts").value, list = VOICEMAP[prov] || [];
-    settingsEl.querySelector("#s-voice").innerHTML = opt(list, want || list[0]);
+    var fallback = prov === "elevenlabs" && list.indexOf("Monika (Indian)") !== -1 ? "Monika (Indian)" : list[0];
+    settingsEl.querySelector("#s-voice").innerHTML = opt(list, want || fallback);
   }
   function num(sel, dflt) { var n = parseFloat(val(sel)); return isNaN(n) ? dflt : n; }
   function saveSettings() {

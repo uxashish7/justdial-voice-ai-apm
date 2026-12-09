@@ -194,6 +194,7 @@ class ProviderRegistryAndTests(unittest.TestCase):
         self.assertEqual(calls[2]["json"]["output_format"], {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000})
         self.assertEqual(calls[3]["json"]["response_format"], "pcm")
         self.assertEqual(gm["audio"], b"\x01\x02")
+        self.assertEqual(tts_service._default_voice("elevenlabs", None), "Monika (Indian)")
 
 
 if __name__ == "__main__":

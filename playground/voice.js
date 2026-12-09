@@ -104,7 +104,8 @@ function renderPie(lat, isLive = false) {
   const W = $("pie").width, cx = W / 2, cy = W / 2, r = W / 2 - 6;
   ctx.clearRect(0, 0, W, W);
   const entries = Object.keys(spec).map((k) => [k, lat[k] || 0]);
-  const total = entries.reduce((s, [, v]) => s + v, 0) || 1;
+  const sum = entries.reduce((s, [, v]) => s + v, 0);
+  const total = sum || 1;
   let a = -Math.PI / 2;
   for (const [k, v] of entries) {
     if (v <= 0) continue;
@@ -114,7 +115,7 @@ function renderPie(lat, isLive = false) {
     a += slice;
   }
   ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = "#161b22"; ctx.fill();
-  $("latTotal").textContent = Math.round(total);
+  $("latTotal").textContent = Math.round(sum);
   $("pieLegend").innerHTML = entries.map(([k, v]) =>
     `<div class="pl"><span class="dot" style="background:${spec[k][1]}"></span><span>${spec[k][0]}</span><span>${Math.round(v)}ms (${Math.round(v / total * 100)}%)</span></div>`
   ).join("");
@@ -905,7 +906,7 @@ function syncVoices(preferredVoice) {
   }
   const list = VOICES[$("tts").value] || [];
   $("voice").innerHTML = list.map((v) => `<option value="${v}">${v}</option>`).join("");
-  const want = preferredVoice || ($("tts").value === "elevenlabs" ? "Sarah" : list[0]);
+  const want = preferredVoice || ($("tts").value === "elevenlabs" ? "Monika (Indian)" : list[0]);
   if (want && list.includes(want)) $("voice").value = want;
 }
 function setEngine(eng, save = true) {
@@ -1000,7 +1001,7 @@ function applyPreset(key, save = true) {
   if (p.voice) {
     if (state.engine === "cascaded") syncVoices(p.voice);
   } else if (prev.preset_id === "hinglish" && key !== "hinglish") {
-    if (state.engine === "cascaded") syncVoices("Sarah");
+    if (state.engine === "cascaded") syncVoices("Monika (Indian)");
   }
   setActivePresetBtn(key);
   if (save) persistConfig(key);
@@ -1053,8 +1054,8 @@ function persistConfig(presetKey = null) {
     asr_language: (preset && preset.asr_language) || $("asrLang").value || prev.asr_language || "en",
     tts: (preset && preset.tts) || $("tts").value || prev.tts || "elevenlabs",
     voice: state.engine === "live"
-      ? (prev.voice || "Sarah")
-      : ((preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Sarah" : ($("voice").value || prev.voice || "Sarah"))),
+      ? (prev.voice || "Monika (Indian)")
+      : ((preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Monika (Indian)" : ($("voice").value || prev.voice || "Monika (Indian)"))),
     engine: state.engine,
     live_voice: state.engine === "live" ? ($("voice").value || prev.live_voice || "Aoede") : (prev.live_voice || "Aoede"),
     endpoint: Number($("endpoint").value), buffer: Number($("buffer").value),

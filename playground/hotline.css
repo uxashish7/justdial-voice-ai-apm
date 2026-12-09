@@ -109,6 +109,20 @@ details.sys-box {
   margin-bottom: 14px;
 }
 
+.econ-row {
+  flex-wrap: wrap;
+}
+
+.econ-row span {
+  white-space: nowrap;
+}
+
+.econ-row b {
+  white-space: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 1100px) {
   .hotline-banner,
   .dial-bar {

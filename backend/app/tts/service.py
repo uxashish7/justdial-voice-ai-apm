@@ -30,8 +30,8 @@ VOICES = {
     "openai": ["alloy", "echo", "fable", "onyx", "nova", "shimmer"],
     "gemini": ["Kore", "Puck", "Charon", "Aoede", "Fenrir"],
     "elevenlabs": [
+        "Monika (Indian)", "Anika (Indian)", "Rivan (Indian)",
         "Sarah", "Roger", "Laura",
-        "Anika (Indian)", "Monika (Indian)", "Rivan (Indian)",
     ],
     "deepgram": [
         "aura-2-asteria-en",

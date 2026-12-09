@@ -30,7 +30,7 @@ const PRESETS = {
     enabled_tools: MSME_TOOLS,
     asr_language: "en",
     tts: "elevenlabs",
-    voice: "Sarah",
+    voice: "Monika (Indian)",
     prompt: "",
   },
   support: {
@@ -40,7 +40,7 @@ const PRESETS = {
     enabled_tools: ["create_support_ticket"],
     asr_language: "en",
     tts: "elevenlabs",
-    voice: "Sarah",
+    voice: "Monika (Indian)",
     prompt: "",
   },
   genie: {
@@ -50,7 +50,7 @@ const PRESETS = {
     enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
     asr_language: "en",
     tts: "elevenlabs",
-    voice: "Sarah",
+    voice: "Monika (Indian)",
     prompt: "",
   },
   hinglish: {
@@ -70,15 +70,19 @@ const PRESETS = {
 };
 
 const CASCADED_PIE = {
-  asr_ms: ["ASR", "#58a6ff"],
-  rag_ms: ["RAG", "#3fb950"],
-  llm_ms: ["LLM", "#a371f7"],
-  tool_ms: ["Tools", "#d29922"],
-  tts_ms: ["TTS", "#ff7b72"],
+  asr_ms: ["ASR", "#3fb0c9"],
+  rag_ms: ["RAG", "#0A4DA2"],
+  llm_ms: ["LLM", "#FF6B00"],
+  tool_ms: ["Tools", "#2ea043"],
+  tts_ms: ["TTS", "#d29922"],
+  buffer_ms: ["Stream Buf", "#e06aa8"],
+  other_ms: ["Other/net", "#8b93a7"],
 };
 const STREAM_PIE = {
-  ws_ms: ["Gemini S2S", "#58a6ff"],
-  tool_ms: ["Tools", "#d29922"],
+  ws_ms: ["Gemini S2S", "#3fb0c9"],
+  tool_ms: ["Tools", "#2ea043"],
+  buffer_ms: ["Stream Buf", "#e06aa8"],
+  other_ms: ["Other/net", "#8b93a7"],
 };
 
 const state = {
@@ -150,7 +154,7 @@ function currentPayload(withNumber = false) {
     preset: state.preset,
     knowledge: state.knowledge,
     model_key: $("model").value || "gemini-flash",
-    voice: state.engine === "cascaded_stream" ? ($("voice").value || "Sarah") : "Sarah",
+    voice: state.engine === "cascaded_stream" ? ($("voice").value || "Monika (Indian)") : "Monika (Indian)",
     live_voice: state.engine === "stream" ? ($("voice").value || "Aoede") : "Aoede",
     asr_provider: $("asr").value || "elevenlabs",
     tts_provider: $("tts").value || "elevenlabs",
@@ -217,9 +221,9 @@ function syncVoices(preferred) {
     $("voice").value = want;
     return;
   }
-  const list = state.voices[$("tts").value] || ["Sarah"];
+  const list = state.voices[$("tts").value] || ["Monika (Indian)"];
   $("voice").innerHTML = list.map((v) => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join("");
-  const want = preferred || ($("tts").value === "elevenlabs" ? "Sarah" : list[0]);
+  const want = preferred || ($("tts").value === "elevenlabs" ? "Monika (Indian)" : list[0]);
   if (want && list.includes(want)) $("voice").value = want;
 }
 
@@ -277,9 +281,28 @@ function renderEconomics(summary, turns, cfg) {
   const p95 = summary?.p95_ttfa_ms ? `${Math.round(summary.p95_ttfa_ms)} ms` : "-";
   const avgTok = Number(summary?.avg_prompt_tokens || 0);
   const cost1k = Number(summary?.avg_cost_inr_per_1k || 0);
-  const modelKey = cfg?.model_key || "gemini-flash";
+  const lastTurn = [...turns].reverse().find((t) => t.meta) || {};
+  const lastMeta = lastTurn.meta || {};
+  const eng = lastTurn.engine || cfg?.engine || state.engine;
+  const modelKey = lastMeta.model_key || cfg?.model_key || (eng === "stream" ? "gemini-3.8-live" : "gemini-flash");
+  const asrProv = lastMeta.asr_provider || cfg?.asr_provider || (eng === "stream" ? "gemini-live" : $("asr").value || "elevenlabs");
+  const ttsProv = lastMeta.tts_provider || cfg?.tts_provider || (eng === "stream" ? "gemini-live" : $("tts").value || "elevenlabs");
+  const voiceUsed = lastMeta.voice || cfg?.voice || $("voice").value || "Monika (Indian)";
+  const lastLat = [...turns].reverse().find((t) => t.latency)?.latency || {};
+  const epStr = lastLat.endpoint_ms != null ? `${Math.round(lastLat.endpoint_ms)} ms` : `${$("endpoint")?.value || 550} ms`;
+  const bargeCnt = lastLat.barge_ins || 0;
 
-  let costRow = `<div class="econ-row"><span>Engine / Model</span><b>${escHtml(cfg?.engine || state.engine)} · ${escHtml(modelKey)}</b></div>`;
+  let stackHtml = `<div class="econ-row"><span>Engine</span><b>${escHtml(eng)}</b></div>`;
+  if (eng === "stream") {
+    stackHtml += `<div class="econ-row"><span>Model · Voice</span><b>${escHtml(modelKey)} (${escHtml(voiceUsed)})</b></div>`;
+  } else {
+    stackHtml +=
+      `<div class="econ-row"><span>ASR · LLM</span><b>${escHtml(asrProv)} · ${escHtml(modelKey)}</b></div>` +
+      `<div class="econ-row"><span>TTS Voice</span><b>${escHtml(ttsProv)} (${escHtml(voiceUsed)})</b></div>` +
+      `<div class="econ-row"><span>VAD Endpoint · Barge</span><b>${escHtml(epStr)} · ${bargeCnt}</b></div>`;
+  }
+
+  let costRow = "";
   if (avgTok > 0) {
     costRow += `<div class="econ-row"><span>Avg Prompt Tokens</span><b>${Math.round(avgTok).toLocaleString("en-IN")}</b></div>`;
     costRow += `<div class="econ-row"><span>Est. Cost / 1k turns</span><b>${formatInr(cost1k)}</b></div>`;
@@ -295,6 +318,7 @@ function renderEconomics(summary, turns, cfg) {
     `<div class="econ-row"><span>Turns · Tools Fired</span><b>${summary?.turn_count || turns.length} · ${summary?.total_tools || 0}</b></div>` +
     `<div class="econ-row"><span>Vobiz Dial Setup</span><b>${dialStr}</b></div>` +
     `<div class="econ-row"><span>TTFA p50 / p95</span><b>${p50} / ${p95}</b></div>` +
+    stackHtml +
     costRow +
     `<div class="econ-note">Est. LLM API cost @ ₹85/USD · Carrier telecom billed by Vobiz</div>`;
 }
@@ -332,12 +356,14 @@ function formatTurnLatency(t) {
   const l = t.latency || {};
   const eng = t.engine || (l.ws_ms != null ? "stream" : "cascaded_stream");
   const tools = (t.tools && t.tools.length) ? ` · tools: ${t.tools.join(", ")}` : "";
+  const bufPart = l.buffer_ms ? ` + Buf ${Math.round(l.buffer_ms)}` : "";
+  const othPart = l.other_ms ? ` + Other ${Math.round(l.other_ms)}` : "";
   if (eng === "stream") {
     const ttfa = Math.round(l.ttfa_ms || 0);
-    return `[live s2s] TTFA ${ttfa}ms = S2S ${Math.round(l.ws_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms · ${l.audio_chunks || 0} chunks${tools}`;
+    return `[live s2s] TTFA ${ttfa}ms = S2S ${Math.round(l.ws_ms || 0)} + Tools ${Math.round(l.tool_ms || 0)}${bufPart} · ${l.audio_chunks || 0} chunks${tools}`;
   }
   const barge = l.barge_ins ? ` · barge-ins ${l.barge_ins}` : "";
-  return `[${eng}] TTFA ${Math.round(l.ttfa_ms || l.total_ms || 0)}ms = ASR ${Math.round(l.asr_ms || 0)} + RAG ${Math.round(l.rag_ms || 0)} + LLM ${Math.round(l.llm_ms || 0)} + Tools ${Math.round(l.tool_ms || 0)} + TTS ${Math.round(l.tts_ms || 0)}ms${tools}${barge}`;
+  return `[${eng}] TTFA ${Math.round(l.ttfa_ms || l.total_ms || 0)}ms = ASR ${Math.round(l.asr_ms || 0)} + RAG ${Math.round(l.rag_ms || 0)} + LLM ${Math.round(l.llm_ms || 0)} + Tools ${Math.round(l.tool_ms || 0)} + TTS ${Math.round(l.tts_ms || 0)}${bufPart}${othPart}ms${tools}${barge}`;
 }
 
 function renderCallLog(d) {

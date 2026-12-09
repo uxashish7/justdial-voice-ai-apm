@@ -85,7 +85,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
         "top_k": 4,
         "enabled_tools": _MSME_TOOLS,
         "asr_language": "en",
-        "voice": "Sarah",
+        "voice": "Monika (Indian)",
         "prompt": (
             "You are Justdial's Merchant Growth Voice Advisor. Help Indian MSMEs with "
             "packages (JD Sixer Pack, Smart Assist, JD Verified), pricing, annual savings, "
@@ -96,7 +96,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
         "top_k": 5,
         "enabled_tools": ["create_support_ticket"],
         "asr_language": "en",
-        "voice": "Sarah",
+        "voice": "Monika (Indian)",
         "prompt": (
             "You are Justdial's 24/7 Phase 3 Voice Support Agent handling Instant KYC "
             "(PAN, passport, driving licence, voter ID, WhatsApp OCR), JD Verified vs JD Trust "
@@ -107,7 +107,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
         "top_k": 4,
         "enabled_tools": ["lookup_verified_quotes", "qualify_and_log_lead"],
         "asr_language": "en",
-        "voice": "Sarah",
+        "voice": "Monika (Indian)",
         "prompt": (
             "You are JD Genie, Justdial's AI voice concierge helping callers compare "
             "verified local businesses and INR quote ranges via lookup_verified_quotes."
@@ -1322,8 +1322,10 @@ class VobizStreamRelay:
                 span_ms = max(0.0, (first_audio_ts - ref_ts) * 1000.0) if (first_audio_ts and ref_ts) else 0.0
                 tool_ms = round(tool_ms_acc, 2)
                 ws_ms = round(max(0.0, span_ms - tool_ms), 2)
-                ttfa_ms = round(ws_ms + tool_ms, 2)
+                buffer_ms = 50.0 if audio_chunks > 0 else 0.0
+                ttfa_ms = round(ws_ms + tool_ms + buffer_ms, 2)
                 total_ms = round(max(0.0, (now_ts - ref_ts) * 1000.0), 2) if ref_ts else ttfa_ms
+                other_ms = round(max(0.0, (span_ms + buffer_ms) - (ws_ms + tool_ms + buffer_ms)), 2)
                 _append_call_log(canon_sid, {
                     "ts": round(time.time(), 1),
                     "engine": "stream",
@@ -1335,6 +1337,8 @@ class VobizStreamRelay:
                     "latency": {
                         "ws_ms": ws_ms,
                         "tool_ms": tool_ms,
+                        "buffer_ms": buffer_ms,
+                        "other_ms": other_ms,
                         "ttfa_ms": ttfa_ms,
                         "total_ms": total_ms,
                         "audio_chunks": audio_chunks,

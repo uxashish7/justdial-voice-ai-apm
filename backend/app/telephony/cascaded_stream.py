@@ -158,7 +158,7 @@ class CascadedStreamSession:
         except Exception:
             logger.exception("CascadedStream greeting TTS failed for %s", self.canon_sid)
 
-    async def _run_turn(self, pcm_16k: bytes) -> None:
+    async def _run_turn(self, pcm_16k: bytes, vad_wait_ms: float = 0.0) -> None:
         t0 = time.perf_counter()
         asr_prov, asr_key = self._pick_asr()
         tts_prov, tts_key = self._pick_tts()
@@ -251,12 +251,13 @@ class CascadedStreamSession:
         err_msg: str | None = None
         first_tts_ms = 0.0
         first_sentence_at = 0.0
+        first_audio_sent_at = 0.0
         audio_chunks = 0
 
         tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
         async def _tts_consumer() -> None:
-            nonlocal first_tts_ms, audio_chunks
+            nonlocal first_tts_ms, first_audio_sent_at, audio_chunks
             while True:
                 sent = await tts_queue.get()
                 if sent is None:
@@ -265,6 +266,8 @@ class CascadedStreamSession:
                     t_ms, n_chunks = await self._synth_and_stream(sent, tts_prov, voice, tts_key, tts_lang)
                     if not first_tts_ms:
                         first_tts_ms = round(t_ms, 2)
+                    if n_chunks > 0 and not first_audio_sent_at:
+                        first_audio_sent_at = time.perf_counter()
                     audio_chunks += n_chunks
                 except asyncio.CancelledError:
                     raise
@@ -317,7 +320,11 @@ class CascadedStreamSession:
             else float(lat0.get("llm_ttft_ms") or lat0.get("llm_total_ms") or 0.0),
             2,
         )
-        ttfa_ms = round(asr_ms + rag_ms + llm_first_ms + tool_ms + first_tts_ms, 2)
+        buffer_ms = 50.0 if audio_chunks > 0 else 0.0
+        measured_sum = asr_ms + rag_ms + llm_first_ms + tool_ms + first_tts_ms + buffer_ms
+        raw_ttfa = ((first_audio_sent_at - t0) * 1000.0 + buffer_ms) if first_audio_sent_at else measured_sum
+        ttfa_ms = round(max(measured_sum, raw_ttfa), 2)
+        other_ms = round(max(0.0, ttfa_ms - measured_sum), 2)
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         prompt_tok = int(meta.get("prompt_tokens") or 0)
         out_tok = max(1, round(len(reply_text) / 4)) if reply_text else 0
@@ -337,6 +344,9 @@ class CascadedStreamSession:
                 "llm_ms": llm_first_ms,
                 "tool_ms": tool_ms,
                 "tts_ms": first_tts_ms,
+                "buffer_ms": buffer_ms,
+                "other_ms": other_ms,
+                "endpoint_ms": round(vad_wait_ms, 1),
                 "ttfa_ms": ttfa_ms,
                 "total_ms": total_ms,
                 "audio_chunks": audio_chunks,
@@ -400,11 +410,12 @@ class CascadedStreamSession:
             nonlocal recording, speech_frames
             recording = False
             speech_frames = 0
+            vad_wait = max(0.0, (time.perf_counter() - last_voice_ts) * 1000.0) if last_voice_ts else 0.0
             pcm = bytes(utt_buf)
             utt_buf.clear()
             # Minimum 250 ms utterance avoids triggering ASR on clicks/coughs
             if len(pcm) >= int(_IN_BYTES_PER_SEC * 0.25):
-                self._active_turn = asyncio.create_task(self._run_turn(pcm))
+                self._active_turn = asyncio.create_task(self._run_turn(pcm, vad_wait_ms=vad_wait))
 
         try:
             while True:

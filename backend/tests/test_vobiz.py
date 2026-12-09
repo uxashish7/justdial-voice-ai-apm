@@ -182,6 +182,8 @@ class VobizStreamTests(unittest.TestCase):
         self.assertGreaterEqual(len(log_data["turns"]), 1)
         self.assertEqual(log_data["turns"][0]["engine"], "stream")
         self.assertEqual(log_data["turns"][0]["latency"]["audio_chunks"], 3)
+        self.assertEqual(log_data["turns"][0]["latency"]["buffer_ms"], 50.0)
+        self.assertIn("other_ms", log_data["turns"][0]["latency"])
         self.assertIn("tool_ms", log_data["turns"][0]["latency"])
         self.assertGreaterEqual(log_data["summary"]["turn_count"], 1)
         self.assertEqual(log_data["turns"][0]["speech"], "Add JD Sixer Pack Growth PIN 1234")
@@ -277,9 +279,14 @@ class VobizStreamTests(unittest.TestCase):
         self.assertEqual(t0["latency"]["asr_ms"], 140.0)
         self.assertEqual(t0["latency"]["rag_ms"], 12.5)
         self.assertEqual(t0["latency"]["tts_ms"], 95.0)
+        self.assertEqual(t0["latency"]["buffer_ms"], 50.0)
+        self.assertIn("other_ms", t0["latency"])
+        self.assertIn("endpoint_ms", t0["latency"])
         self.assertGreater(t0["latency"]["ttfa_ms"], 200.0)
         self.assertEqual(t0["meta"]["asr_provider"], "elevenlabs")
         self.assertEqual(t0["meta"]["tts_provider"], "deepgram")
+        self.assertEqual(t0["meta"]["voice"], "aura-2-asteria-en")
+        self.assertEqual(t0["meta"]["prompt_tokens"], 710)
         self.assertEqual(log_data["summary"]["cascaded_stream_p50_ttfa_ms"], t0["latency"]["ttfa_ms"])
 
 
