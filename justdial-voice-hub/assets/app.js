@@ -41,6 +41,7 @@ const ICONS = {
   mic: '<rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/>',
   flask: '<path d="M9 3h6"/><path d="M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-9V3"/><path d="M7.5 14h9"/>',
   arrow: '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>',
+  menu: '<path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>',
   sparkle: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
 };
 
@@ -130,12 +131,21 @@ export function mountHeader(active = "") {
       <a href="index.html" class="brand">${brandMark(34)} Justdial</a>
       <nav class="nav-links">${links}</nav>
       <div class="nav-cta">
-        <a href="pricing.html" class="btn btn-ghost btn-sm">Pricing</a>
+        <a href="playground/hotline.html" class="btn btn-ghost btn-sm">Phone Hotline</a>
         <a href="products.html" class="btn btn-primary btn-sm">Get started</a>
+        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">${icon("menu")}</button>
       </div>
     </div>`,
   });
   document.body.prepend(header);
+
+  const navToggle = header.querySelector(".nav-toggle");
+  if (navToggle) {
+    navToggle.addEventListener("click", () => {
+      const open = header.classList.toggle("open");
+      navToggle.setAttribute("aria-expanded", String(open));
+    });
+  }
 
   // Subtle border/shadow once the page is scrolled.
   const onScroll = () => header.classList.toggle("scrolled", window.scrollY > 8);
@@ -156,13 +166,14 @@ export function mountFooter(catalog) {
         <div>
           <div class="brand">${brandMark(32)} ${escapeHtml(c.name)}</div>
           <p class="footer-tag">${escapeHtml(c.tagline || "")}</p>
-          <p class="fictitious">Justdial Business &amp; Voice AI Prototype · Illustrative INR tiers grounded in FY 2025–26 Annual Report.</p>
+          <p class="fictitious">Verified Local Discovery · MSME Growth Suite · Smart Assist Voice AI &amp; Phone Hotline.</p>
         </div>
         <div><h4>Products</h4><ul>${cats}</ul></div>
         <div><h4>Company</h4><ul>
           <li><a href="about.html">About</a></li>
           <li><a href="pricing.html">Pricing</a></li>
           <li><a href="support.html">Support</a></li>
+          <li><a href="playground/hotline.html">Phone Hotline</a></li>
         </ul></div>
         <div><h4>Contact</h4><ul>
           <li>${escapeHtml(c.contact?.sales || "")}</li>
@@ -171,7 +182,7 @@ export function mountFooter(catalog) {
         </ul></div>
       </div>
       <div class="footer-bottom">
-        <span>&copy; ${escapeHtml(String(c.founded || "1993"))} to present. ${escapeHtml(c.legalName || c.name)}. Voice AI Demo.</span>
+        <span>&copy; ${escapeHtml(String(c.founded || "1993"))} to present. ${escapeHtml(c.legalName || c.name)}. All rights reserved.</span>
         <span>${escapeHtml(c.hq || "")}</span>
       </div>
     </div>`,

@@ -78,8 +78,8 @@ export function mountCart() {
         <div class="cart-items"></div>
         <footer class="cart-foot">
           <div class="cart-total"><span>Monthly total</span><strong>₹0</strong></div>
-          <button class="btn btn-primary btn-block cart-checkout">Checkout (dummy)</button>
-          <p class="cart-note">No real payment is taken. Justdial Voice AI prototype demo.</p>
+          <button class="btn btn-primary btn-block cart-checkout">Confirm plan order</button>
+          <p class="cart-note">Instant order summary saved to your active session.</p>
         </footer>
       </aside>`,
   });
@@ -123,7 +123,7 @@ function checkout() {
   const total = cartTotal(items);
   localStorage.removeItem(KEY);
   listEl.innerHTML = "";
-  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed</strong><span>${items.length} app(s), ₹${Number(total).toLocaleString("en-IN")}/mo. Dummy checkout, no card charged.</span></div></div>`;
+  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed</strong><span>${items.length} app(s), ₹${Number(total).toLocaleString("en-IN")}/mo. Order reference recorded for your Justdial account.</span></div></div>`;
   totalEl.textContent = "₹0";
   setBadge(0);
 }

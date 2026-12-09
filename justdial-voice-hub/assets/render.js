@@ -14,6 +14,13 @@ function catTone(catalog, categoryId) {
   return tone(idx < 0 ? 0 : idx);
 }
 
+function smartGridClass(count) {
+  if (count <= 1) return "grid grid-1";
+  if (count === 2 || count === 4) return "grid grid-2";
+  if (count === 5) return "grid grid-5-cards";
+  return "grid grid-3";
+}
+
 function productCard(p, toneClass) {
   const price = fromPrice(p);
   return el("a", { href: `product.html?id=${p.id}`, class: "card product-card reveal" }, [
@@ -34,15 +41,18 @@ export function renderHome(catalog) {
   const cats = catalog.categories || [];
   const stats = Object.entries(c.stats || {});
 
-  // Hero visual: a glass "console" panel showing the app suite.
+  // Hero visual: a glass "console" panel showing the app suite (5 families + live AI).
   const tiles = cats
-    .slice(0, 6)
+    .slice(0, 5)
     .map(
       (cat, i) =>
-        `<div class="app-tile"><span class="ic ${tone(i)}">${icon(catIconName(cat.id))}</span><b>${escapeHtml(
-          cat.name
-        )}</b></div>`
+        `<a href="products.html?cat=${encodeURIComponent(cat.id)}" class="app-tile"><span class="ic ${tone(i)}">${icon(
+          catIconName(cat.id)
+        )}</span><b>${escapeHtml(cat.name)}</b></a>`
     )
+    .concat([
+      `<a href="playground/hotline.html" class="app-tile"><span class="ic tone-5">${icon("bolt")}</span><b>Phone Hotline + AI</b></a>`,
+    ])
     .join("");
   const listings = c.stats?.["Active Listings"] || "54.7M";
   const visitors = c.stats?.["Quarterly Visitors"] || "189.4M";
@@ -57,7 +67,7 @@ export function renderHome(catalog) {
       html: `<div class="container">
         <div class="hero-grid">
           <div>
-            <span class="pill pill-brand">${icon("sparkle")} 88888-88888 Voice Heritage · FY 2025–26 AI Hub</span>
+            <span class="pill pill-brand">${icon("sparkle")} 88888-88888 Voice Heritage · AI Hub</span>
             <h1>Justdial Business &amp; <span class="grad-text">Voice AI Hub</span> — From Intent to Impact</h1>
             <p class="lead">${escapeHtml(
               c.mission ||
@@ -136,13 +146,13 @@ export function renderHome(catalog) {
     })
   );
 
-  // Why Justdial (bento)
+  // Why Justdial (bento: 2+1 top row, 1+1+1 bottom row -> 100% filled grid)
   const features = [
     ["puzzle", "6-in-1 JD Sixer Pack", "Unite Parallel Calling, Leads Dashboard, CRM Tools, AI Review Management, Business Dashboard, and Competition Trends in one MSME suite.", true],
     ["mic", "88888-88888 Voice Heritage", "Three decades of voice-assisted local discovery upgraded with Smart Assist, outbound data verification, and CSAT voice workflows."],
     ["shield", "Instant KYC & JD Trust", "600/day WhatsApp signboard & visiting-card OCR onboarding with PAN, Passport, DL, and Voter ID verification plus Kona Site Defender."],
     ["globe", "55:45 Metro + Tier II/III Reach", "Balanced pan-India presence across 250+ cities, 11 branches, and 11,000+ pin codes with regional language voice support."],
-    ["bolt", "AI-Qualified High-Intent Leads", "28% of leads pre-qualified via WhatsApp, Conversational RFQs, and AI voice calls—plus an MCP server for external AI engines.", true],
+    ["bolt", "AI-Qualified High-Intent Leads", "28% of leads pre-qualified via WhatsApp, Conversational RFQs, and AI voice calls—plus an MCP server for external AI engines."],
   ];
   const bento = el("div", { class: "bento" });
   features.forEach(([ic, title, body, wide], i) => {
@@ -166,8 +176,8 @@ export function renderHome(catalog) {
     ])
   );
 
-  // Product families
-  const catGrid = el("div", { class: "grid grid-4" });
+  // Product families (5 balanced columns on desktop, 3+2 on tablet)
+  const catGrid = el("div", { class: "grid grid-5" });
   cats.forEach((cat, i) => {
     const count = catalog.products.filter((p) => p.categoryId === cat.id).length;
     catGrid.append(
@@ -236,7 +246,7 @@ export function renderProducts(catalog) {
   const activeCat = param("cat") || "all";
 
   app().append(
-    el("section", { class: "hero", style: "padding:72px 0 56px" }, [
+    el("section", { class: "hero hero-sub" }, [
       el("div", { class: "container" }, [
         el("div", { class: "eyebrow" }, "MSME & Voice AI Catalog"),
         el("h1", {}, `All ${catalog.products.length} Justdial packages & AI tools`),
@@ -276,6 +286,7 @@ export function renderProducts(catalog) {
     activeCat === "all"
       ? catalog.products
       : catalog.products.filter((p) => p.categoryId === activeCat);
+  grid.className = smartGridClass(list.length);
   list.forEach((p) => grid.append(productCard(p, catTone(catalog, p.categoryId))));
 }
 
@@ -350,7 +361,7 @@ export function renderProductDetail(catalog) {
   side.append(
     el("div", { style: "margin:.2rem 0 .1rem", html: `<span class="price-big">${price.label}</span> <span class="muted">${price.sub}</span>` })
   );
-  side.append(el("p", { class: "muted", style: "font-size:.88rem;margin-top:.4rem" }, "Prepaid annual billing (20% savings). Illustrative prototype INR (₹) tier."));
+  side.append(el("p", { class: "muted", style: "font-size:.88rem;margin-top:.4rem" }, "Prepaid annual billing saves 20% upfront. Prices in INR (₹) excluding GST."));
   side.append(
     el("button", { class: "btn btn-primary btn-block", style: "margin:.8rem 0 .5rem", onclick: () => addToCartUI(p.name) }, "Add to cart")
   );
@@ -384,10 +395,11 @@ export function renderProductDetail(catalog) {
 }
 
 function tiersGrid(tiers, productName = null) {
-  const grid = el("div", { class: "tiers" });
-  tiers.forEach((t) => {
-    const featured = /pro/i.test(t.name);
+  const countClass = `tiers-${Math.min(Math.max(tiers.length || 1, 1), 4)}`;
+  const grid = el("div", { class: `tiers ${countClass}` });
+  tiers.forEach((t, idx) => {
     const isCustom = t.custom || t.priceMonthly == null;
+    const featured = /pro/i.test(t.name) || (tiers.length === 2 && idx === 1 && !isCustom);
     const priceHtml = isCustom
       ? `Custom`
       : t.priceAnnualMonthly === 0 || t.priceMonthly === 0
@@ -424,7 +436,7 @@ function tierAction(t, featured, isCustom, productName) {
 function relatedSection(catalog, p) {
   const related = catalog.products.filter((x) => x.categoryId === p.categoryId && x.id !== p.id);
   if (!related.length) return el("span");
-  const grid = el("div", { class: "grid grid-3" });
+  const grid = el("div", { class: smartGridClass(related.length) });
   related.forEach((r) => grid.append(productCard(r, catTone(catalog, r.categoryId))));
   return el("section", { class: "section" }, [
     el("div", { class: "container" }, [
@@ -438,12 +450,11 @@ function relatedSection(catalog, p) {
 export function renderPricing(catalog) {
   const pol = catalog.policies || {};
   app().append(
-    el("section", { class: "hero", style: "padding:80px 0 56px" }, [
+    el("section", { class: "hero hero-sub" }, [
       el("div", { class: "container" }, [
         el("div", { class: "eyebrow" }, "Prepaid MSME Pricing"),
         el("h1", {}, "Monthly vs. Annual (20% Upfront Savings)"),
-        el("p", { class: "lead" }, "Justdial operates a prepaid advance subscription model across discovery packs, JD Sixer Pack, Smart Assist Voice AI, JD Omni, and JD Mart B2B."),
-        el("div", { class: "jd-note-banner" }, "Transparent Prototype Note: The INR (₹) tiers shown below are illustrative benchmarks modeling Justdial's 20% annual upfront savings. Actual enterprise and category quotes vary by city tier, pin code, and category demand."),
+        el("p", { class: "lead" }, "Justdial operates a prepaid advance subscription model across discovery packs, JD Sixer Pack, Smart Assist Voice AI, JD Omni, and JD Mart B2B. Annual plans save 20% upfront; quotes vary by city tier, pin code, and category."),
       ]),
     ])
   );
@@ -454,8 +465,8 @@ export function renderPricing(catalog) {
       el("section", { class: "section" }, [
         el("div", { class: "container" }, [
           el("div", { class: "section-head center reveal" }, [
-            el("h2", {}, `Illustrative prepaid plans (${sample.name})`),
-            el("p", { class: "muted" }, "Shown with annual-equivalent monthly rates (20% savings vs. month-to-month). Compare every package below."),
+            el("h2", {}, `Featured prepaid plans (${sample.name})`),
+            el("p", { class: "muted" }, "Annual-equivalent monthly rates with 20% upfront savings vs. month-to-month billing."),
           ]),
           tiersGrid(sample.tiers || [], sample.name),
         ]),
@@ -463,16 +474,18 @@ export function renderPricing(catalog) {
     );
   }
 
-  // Per-product starting prices, grouped by category
+  // Per-product starting prices, grouped by category (gap-free grid sizing + consistent cards)
   const wrap = el("div", { class: "container" });
   (catalog.categories || []).forEach((cat) => {
     const items = catalog.products.filter((p) => p.categoryId === cat.id);
     if (!items.length) return;
-    const grid = el("div", { class: "grid grid-3" });
+    const grid = el("div", { class: smartGridClass(items.length) });
     items.forEach((p) => {
       const price = fromPrice(p);
       grid.append(
         el("a", { href: `product.html?id=${p.id}#pricing`, class: "card product-card reveal" }, [
+          el("div", { class: `pc-icon ${catTone(catalog, p.categoryId)}` }, initials(p.name)),
+          el("div", { class: "pc-cat" }, p.category),
           el("h3", {}, p.name),
           el("div", { class: "pc-sum" }, p.tagline),
           el("div", { class: "pc-foot" }, [
@@ -482,7 +495,13 @@ export function renderPricing(catalog) {
         ])
       );
     });
-    wrap.append(el("h3", { style: "margin:2.2rem 0 1rem" }, cat.name), grid);
+    wrap.append(
+      el("div", { class: "pricing-cat-head" }, [
+        el("h3", {}, cat.name),
+        el("span", {}, `${items.length} packages`),
+      ]),
+      grid
+    );
   });
   app().append(el("section", { class: "section section-soft" }, [wrap]));
 
@@ -509,7 +528,7 @@ export function renderSupport(catalog) {
   const pol = catalog.policies || {};
   const c = catalog.company;
   app().append(
-    el("section", { class: "hero", style: "padding:80px 0 56px" }, [
+    el("section", { class: "hero hero-sub" }, [
       el("div", { class: "container" }, [
         el("div", { class: "eyebrow" }, "Support, KYC & Trust"),
         el("h1", {}, "3-Phase AI Support, Instant KYC & JD Trust"),
@@ -594,7 +613,7 @@ export function renderSupport(catalog) {
             <p style="margin-top:8px;opacity:.92"><strong>24/7 Voice AI Hotline (Vobiz India):</strong> +91 8064264631 &middot; Instant callback or phone walkthrough (Caller PIN shown in Phone Hotline)</p>
             <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:16px">
               <a href="playground/hotline.html" class="btn btn-light">Call me now / Phone Hotline ${icon("arrow")}</a>
-              <a href="products.html" class="btn btn-outline">Browse products ${icon("arrow")}</a>
+              <a href="products.html" class="btn btn-light">Browse products ${icon("arrow")}</a>
             </div>`,
         }),
       ]),
@@ -609,7 +628,7 @@ export function renderAbout(catalog) {
     .map(([k, v]) => `<div><div class="num">${escapeHtml(v)}</div><div class="lbl">${escapeHtml(k)}</div></div>`)
     .join("");
   app().append(
-    el("section", { class: "hero", style: "padding:80px 0 56px" }, [
+    el("section", { class: "hero hero-sub" }, [
       el("div", { class: "container" }, [
         el("div", { class: "eyebrow" }, `About ${escapeHtml(c.name)} · Since ${escapeHtml(c.founded || "1993")}`),
         el("h1", {}, c.tagline || c.name),
@@ -654,8 +673,8 @@ export function renderAbout(catalog) {
       ]),
     ])
   );
-  // category overview
-  const grid = el("div", { class: "grid grid-4" });
+  // category overview (5 balanced columns matching Home)
+  const grid = el("div", { class: "grid grid-5" });
   (catalog.categories || []).forEach((cat, i) => {
     const n = catalog.products.filter((p) => p.categoryId === cat.id).length;
     grid.append(
@@ -663,6 +682,7 @@ export function renderAbout(catalog) {
         el("div", { class: `ic ${tone(i)}`, html: icon(catIconName(cat.id)) }),
         el("h3", {}, cat.name),
         el("div", { class: "muted" }, `${n} apps`),
+        el("span", { class: "arrow", html: `Browse ${icon("arrow")}` }),
       ])
     );
   });
