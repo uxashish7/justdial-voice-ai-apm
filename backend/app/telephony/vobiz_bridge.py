@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 from app.live import gemini_live
 from app.llm.orchestrator import ChatRequest, run_batch
 from app.llm.providers.base import SharedAsyncClient
+from app.telephony.cascaded_stream import CascadedStreamSession
 from app.tools import cart_store, jd_ops_store
 from app.tts import service as tts_service
 
@@ -39,12 +40,12 @@ router = APIRouter(prefix="/telephony", tags=["telephony"])
 
 def vobiz_mode() -> str:
     m = (os.getenv("VOBIZ_MODE", "stream") or "stream").strip().lower()
-    return m if m in ("stream", "gather") else "stream"
+    return m if m in ("stream", "cascaded_stream", "gather") else "stream"
 
 
 def _normalize_engine(engine: str | None) -> str:
     e = (engine or "").strip().lower()
-    return e if e in ("stream", "gather") else vobiz_mode()
+    return e if e in ("stream", "cascaded_stream", "gather") else vobiz_mode()
 
 
 VOBIZ_MODE = vobiz_mode()
@@ -310,6 +311,11 @@ def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[s
         for t in turns
         if t.get("engine") == "stream" and (t.get("latency") or {}).get("ttfa_ms")
     ]
+    ttfa_cascaded_stream = [
+        float((t.get("latency") or {}).get("ttfa_ms") or 0.0)
+        for t in turns
+        if t.get("engine") == "cascaded_stream" and (t.get("latency") or {}).get("ttfa_ms")
+    ]
     ttfa_gather = [
         float((t.get("latency") or {}).get("ttfa_ms") or 0.0)
         for t in turns
@@ -323,6 +329,7 @@ def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[s
         "p50_ttfa_ms": _percentile(ttfa_all, 0.50),
         "p95_ttfa_ms": _percentile(ttfa_all, 0.95),
         "stream_p50_ttfa_ms": _percentile(ttfa_stream, 0.50) if ttfa_stream else None,
+        "cascaded_stream_p50_ttfa_ms": _percentile(ttfa_cascaded_stream, 0.50) if ttfa_cascaded_stream else None,
         "gather_p50_ttfa_ms": _percentile(ttfa_gather, 0.50) if ttfa_gather else None,
         "avg_prompt_tokens": round(sum(toks) / len(toks), 1) if toks else 0.0,
         "avg_cost_inr_per_1k": round(sum(costs) / len(costs), 2) if costs else 0.0,
@@ -646,7 +653,7 @@ async def telephony_answer(request: Request) -> Response:
                 "tools_enabled": bool(ctx.get("tools_enabled", True)),
             })
 
-        if engine == "stream":
+        if engine in ("stream", "cascaded_stream"):
             ws_url = _ws_stream_url(base_url, call_token)
             return _xml_resp(_stream_xml(ws_url))
 
@@ -887,8 +894,11 @@ class InboundConfigBody(BaseModel):
     model_key: str = "gemini-flash"
     voice: str | None = None
     live_voice: str | None = None
+    asr_provider: str = "elevenlabs"
     tts_provider: str = "elevenlabs"
     asr_language: str | None = None
+    endpoint_ms: int = 550
+    barge_in: str = "medium"
     tools_enabled: bool = True
     enabled_tools: list[str] | None = None
     system_prompt: str | None = None
@@ -918,8 +928,11 @@ def _ctx_from_body(body: InboundConfigBody, request: Request | None = None) -> d
         "model_key": body.model_key,
         "voice": body.voice or preset["voice"],
         "live_voice": body.live_voice or (body.voice if engine == "stream" else None) or "Aoede",
-        "tts_provider": body.tts_provider,
+        "asr_provider": body.asr_provider or "elevenlabs",
+        "tts_provider": body.tts_provider or "elevenlabs",
         "asr_language": body.asr_language or preset["asr_language"],
+        "endpoint_ms": max(250, min(int(body.endpoint_ms or 550), 2000)),
+        "barge_in": body.barge_in or "medium",
         "tools_enabled": bool(body.tools_enabled),
         "enabled_tools": list(body.enabled_tools) if isinstance(body.enabled_tools, list) else None,
         "system_prompt": (body.system_prompt or "").strip() or None,
@@ -1106,6 +1119,41 @@ class VobizStreamRelay:
         session_id = f"tel-{canon_sid}"
 
         ctx = _effective_ctx(call_token, refresh=True)
+        if _normalize_engine(ctx.get("engine")) == "cascaded_stream":
+            env_map = {
+                "gemini": "GEMINI_API_KEY",
+                "elevenlabs": "ELEVENLABS_API_KEY",
+                "openai": "OPENAI_API_KEY",
+                "deepgram": "DEEPGRAM_API_KEY",
+                "cartesia": "CARTESIA_API_KEY",
+            }
+            resolved_keys = {
+                prov: str(ctx.get(f"{prov}_key") or os.getenv(env_name) or "").strip()
+                for prov, env_name in env_map.items()
+                if (ctx.get(f"{prov}_key") or os.getenv(env_name) or "").strip()
+            }
+            try:
+                await CascadedStreamSession(
+                    vobiz_ws=self.vobiz_ws,
+                    stream_id=stream_id,
+                    canon_sid=canon_sid,
+                    session_id=session_id,
+                    ctx=ctx,
+                    keys=resolved_keys,
+                    presets=_PHONE_PRESETS,
+                    phone_rules=_PHONE_RULES,
+                    append_log=_append_call_log,
+                    put_meta=_put_call_meta,
+                    est_cost_fn=_est_cost_inr_per_1k,
+                    play_chunk_bytes=_PLAY_AUDIO_CHUNK_BYTES,
+                ).run()
+            finally:
+                try:
+                    await self.vobiz_ws.close()
+                except Exception:
+                    pass
+            return
+
         gemini_key = str(ctx.get("gemini_key") or os.getenv("GEMINI_API_KEY") or "").strip()
         openai_key = str(ctx.get("openai_key") or os.getenv("OPENAI_API_KEY") or "").strip()
         if not gemini_key:

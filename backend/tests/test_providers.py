@@ -160,6 +160,41 @@ class ProviderRegistryAndTests(unittest.TestCase):
             {"mode": "id", "id": "db6b0ed5-d5d3-463d-ae85-518a07d3c2b4"},
         )
 
+    def test_tts_pcm_24000_across_providers_and_wav_strip(self) -> None:
+        calls: list[dict] = []
+
+        class FakeResp:
+            status_code = 200
+
+            def __init__(self, content: bytes = b"\x01\x02\x03\x04") -> None:
+                self.content = content
+
+            @staticmethod
+            def json() -> dict:
+                return {"candidates": [{"content": {"parts": [{"inlineData": {"data": "AQI="}}]}}]}
+
+        def fake_post(url: str, **kwargs):
+            calls.append({"url": url, **kwargs})
+            if "deepgram" in url:
+                # Minimal RIFF/WAVE wrapper + 4 bytes PCM to verify WAV header stripping
+                return FakeResp(b"RIFF\x28\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\xc0]\x00\x00\x80\xbb\x00\x00\x02\x00\x10\x00data\x04\x00\x00\x00\x05\x06\x07\x08")
+            return FakeResp()
+
+        with patch.object(tts_service._CLIENT, "post", side_effect=fake_post):
+            el = tts_service.synthesize("Hello JD", provider="elevenlabs", api_key="k", output_format="pcm_24000")
+            dg = tts_service.synthesize("Hello JD", provider="deepgram", api_key="k", output_format="pcm_24000")
+            ca = tts_service.synthesize("Hello JD", provider="cartesia", api_key="k", output_format="pcm_24000")
+            oa = tts_service.synthesize("Hello JD", provider="openai", api_key="k", output_format="pcm_24000")
+            gm = tts_service.synthesize("Hello JD", provider="gemini", api_key="k", output_format="pcm_24000")
+
+        self.assertEqual(el["media_type"], "audio/pcm;rate=24000")
+        self.assertEqual(calls[0]["params"], {"output_format": "pcm_24000"})
+        self.assertEqual(dg["audio"], b"\x05\x06\x07\x08")
+        self.assertEqual(calls[1]["params"]["encoding"], "linear16")
+        self.assertEqual(calls[2]["json"]["output_format"], {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000})
+        self.assertEqual(calls[3]["json"]["response_format"], "pcm")
+        self.assertEqual(gm["audio"], b"\x01\x02")
+
 
 if __name__ == "__main__":
     unittest.main()

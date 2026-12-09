@@ -187,6 +187,101 @@ class VobizStreamTests(unittest.TestCase):
         self.assertEqual(log_data["turns"][0]["speech"], "Add JD Sixer Pack Growth PIN 1234")
         self.assertIn("Added JD Sixer Pack Growth", log_data["turns"][0]["reply"])
 
+    def test_cascaded_stream_over_ws_vobiz_streams_24k_and_logs_metrics(self) -> None:
+        from app.telephony import cascaded_stream
+
+        token = "tok_cascaded_stream_1"
+        vobiz_bridge._put_ctx(token, {
+            "engine": "cascaded_stream",
+            "preset": "msme",
+            "knowledge": "rag",
+            "model_key": "gemini-flash",
+            "asr_provider": "elevenlabs",
+            "tts_provider": "deepgram",
+            "voice": "aura-2-asteria-en",
+            "asr_language": "en",
+            "endpoint_ms": 250,
+            "barge_in": "medium",
+            "gemini_key": "gm-test",
+            "elevenlabs_key": "el-test",
+            "deepgram_key": "dg-test",
+        })
+
+        # Verify /telephony/answer returns <Stream> XML for cascaded_stream too
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        with TestClient(app) as client:
+            r_ans = client.post(f"/telephony/answer?call_token={token}", headers=headers)
+            self.assertEqual(r_ans.status_code, 200)
+            stream_el = ET.fromstring(r_ans.text).find("Stream")
+            self.assertIsNotNone(stream_el)
+            self.assertIn("wss://", stream_el.text or "")
+
+        # 30ms frames of 16 kHz PCM16: first silence (for greeting finish), then 10 loud speech frames (300ms)
+        silence_frame = base64.b64encode(b"\x00\x00" * 480).decode("ascii")
+        speech_frame = base64.b64encode((b"\xb8\x0b" * 480)).decode("ascii")  # sample value 3000 >> threshold
+
+        async def fake_run_stream(req):
+            yield {"type": "delta", "text": "JD Sixer Pack costs "}
+            yield {"type": "delta", "text": "six thousand rupees per month. "}
+            yield {"type": "delta", "text": "Annual plan saves twenty percent."}
+            yield {
+                "type": "done",
+                "latency": {"rag_ms": 12.5, "llm_ttft_ms": 180.0, "llm_total_ms": 340.0, "tool_ms": 0.0},
+                "meta": {"prompt_tokens": 710, "tool_calls": []},
+            }
+
+        def fake_synth(text, **kwargs):
+            return {
+                "audio": b"\x01\x02" * 600,  # 1200 bytes 24kHz PCM16
+                "media_type": "audio/pcm;rate=24000",
+                "voice": kwargs.get("voice") or "aura-2-asteria-en",
+                "tts_ms": 95.0,
+            }
+
+        received_events: list[dict] = []
+        with patch.object(cascaded_stream.asr_service, "transcribe", return_value={"text": "Tell me JD Sixer Pack price", "asr_ms": 140.0}), \
+             patch.object(cascaded_stream, "run_stream", side_effect=fake_run_stream), \
+             patch.object(cascaded_stream.tts_service, "synthesize", side_effect=fake_synth), \
+             TestClient(app) as client:
+            with client.websocket_connect(f"/ws/vobiz?call_token={token}") as ws:
+                ws.send_json({
+                    "event": "start",
+                    "start": {"callId": "VOBIZ-CASC-1", "streamId": "STR-CASC"},
+                })
+                # Read greeting playAudio chunk
+                greet_ev = ws.receive_json()
+                self.assertEqual(greet_ev["event"], "playAudio")
+                time.sleep(0.05)  # allow greeting playback window (~25ms) to finish
+                ws.send_json({"event": "media", "media": {"payload": silence_frame}})
+                for _ in range(10):
+                    ws.send_json({"event": "media", "media": {"payload": speech_frame}})
+                ws.send_json({"event": "stop"})
+                for _ in range(12):
+                    try:
+                        received_events.append(ws.receive_json())
+                    except Exception:
+                        break
+
+            log_data = client.get("/telephony/call_log?call_sid=VOBIZ-CASC-1").json()
+
+        play_events = [e for e in received_events if e.get("event") == "playAudio"]
+        self.assertGreaterEqual(len(play_events), 2)
+        self.assertEqual(play_events[0]["media"]["contentType"], "audio/x-l16")
+        self.assertEqual(play_events[0]["media"]["sampleRate"], 24000)
+
+        self.assertEqual(len(log_data["turns"]), 1)
+        t0 = log_data["turns"][0]
+        self.assertEqual(t0["engine"], "cascaded_stream")
+        self.assertEqual(t0["speech"], "Tell me JD Sixer Pack price")
+        self.assertIn("six thousand rupees", t0["reply"])
+        self.assertEqual(t0["latency"]["asr_ms"], 140.0)
+        self.assertEqual(t0["latency"]["rag_ms"], 12.5)
+        self.assertEqual(t0["latency"]["tts_ms"], 95.0)
+        self.assertGreater(t0["latency"]["ttfa_ms"], 200.0)
+        self.assertEqual(t0["meta"]["asr_provider"], "elevenlabs")
+        self.assertEqual(t0["meta"]["tts_provider"], "deepgram")
+        self.assertEqual(log_data["summary"]["cascaded_stream_p50_ttfa_ms"], t0["latency"]["ttfa_ms"])
+
 
 if __name__ == "__main__":
     unittest.main()

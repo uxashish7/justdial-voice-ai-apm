@@ -214,14 +214,38 @@ def _default_voice(provider: str, voice: str | None) -> str:
     return voice if voice and voice in allowed else VOICES[provider][0]
 
 
-def _openai(text: str, voice: str, key: str) -> tuple[bytes, str]:
+def _align_pcm16(raw: bytes) -> bytes:
+    """Strip any RIFF/WAV header if present and align to 16-bit frame boundary."""
+    data = raw
+    if len(data) > 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        pos = 12
+        while pos + 8 <= len(data):
+            chunk_id = data[pos : pos + 4]
+            chunk_sz = int.from_bytes(data[pos + 4 : pos + 8], "little")
+            pos += 8
+            if chunk_id == b"data":
+                data = data[pos : pos + chunk_sz] if chunk_sz > 0 else data[pos:]
+                break
+            pos += chunk_sz + (chunk_sz & 1)
+    rem = len(data) % 2
+    return data[:-rem] if rem else data
+
+
+def _openai(text: str, voice: str, key: str, *, pcm_24k: bool = False) -> tuple[bytes, str]:
     r = _CLIENT.post(
         "https://api.openai.com/v1/audio/speech",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": _OPENAI_MODEL, "voice": voice, "input": text, "response_format": "mp3"},
+        json={
+            "model": _OPENAI_MODEL,
+            "voice": voice,
+            "input": text,
+            "response_format": "pcm" if pcm_24k else "mp3",
+        },
     )
     if r.status_code != 200:
         raise RuntimeError(f"OpenAI TTS error {r.status_code}: {r.text[:200]}")
+    if pcm_24k:
+        return _align_pcm16(r.content), "audio/pcm;rate=24000"
     return r.content, "audio/mpeg"
 
 
@@ -231,22 +255,28 @@ def _elevenlabs(
     key: str,
     is_hi: bool = False,
     language_code: str | None = None,
+    pcm_24k: bool = False,
 ) -> tuple[bytes, str]:
     vid = _ELEVEN_VOICE_IDS.get(voice, list(_ELEVEN_VOICE_IDS.values())[0])
     payload: dict = {"text": text, "model_id": _ELEVEN_FLASH}
     if not is_hi and language_code:
         payload["language_code"] = language_code
+    params = {"output_format": "pcm_24000"} if pcm_24k else None
+    accept = "application/octet-stream" if pcm_24k else "audio/mpeg"
     r = _CLIENT.post(
         f"https://api.elevenlabs.io/v1/text-to-speech/{vid}",
-        headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+        params=params,
+        headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": accept},
         json=payload,
     )
     if r.status_code != 200:
         raise RuntimeError(f"ElevenLabs TTS error {r.status_code}: {r.text[:200]}")
+    if pcm_24k:
+        return _align_pcm16(r.content), "audio/pcm;rate=24000"
     return r.content, "audio/mpeg"
 
 
-def _gemini(text: str, voice: str, key: str) -> tuple[bytes, str]:
+def _gemini(text: str, voice: str, key: str, *, pcm_24k: bool = False) -> tuple[bytes, str]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{_GEMINI_MODEL}:generateContent?key={key}"
     body = {
         "contents": [{"parts": [{"text": text}]}],
@@ -260,25 +290,46 @@ def _gemini(text: str, voice: str, key: str) -> tuple[bytes, str]:
         raise RuntimeError(f"Gemini TTS error {r.status_code}: {r.text[:200]}")
     part = r.json()["candidates"][0]["content"]["parts"][0]
     pcm = base64.b64decode(part["inlineData"]["data"])
+    if pcm_24k:
+        return _align_pcm16(pcm), "audio/pcm;rate=24000"
     return audio.pcm_to_mp3(pcm, sample_rate=24000)
 
 
-def _deepgram(text: str, voice: str, key: str) -> tuple[bytes, str]:
+def _deepgram(text: str, voice: str, key: str, *, pcm_24k: bool = False) -> tuple[bytes, str]:
     """Synthesize speech with Deepgram Aura-2 TTS."""
+    params = (
+        {"model": voice, "encoding": "linear16", "container": "none", "sample_rate": "24000"}
+        if pcm_24k
+        else {"model": voice, "encoding": "mp3"}
+    )
     r = _CLIENT.post(
         "https://api.deepgram.com/v1/speak",
-        params={"model": voice, "encoding": "mp3"},
+        params=params,
         headers={"Authorization": f"Token {key}", "Content-Type": "application/json"},
         json={"text": text},
     )
     if r.status_code >= 400:
         raise RuntimeError(f"Deepgram TTS {r.status_code}: {r.text[:200]}")
+    if pcm_24k:
+        return _align_pcm16(r.content), "audio/pcm;rate=24000"
     return r.content, "audio/mpeg"
 
 
-def _cartesia(text: str, voice: str, key: str, *, is_hi: bool = False) -> tuple[bytes, str]:
+def _cartesia(
+    text: str,
+    voice: str,
+    key: str,
+    *,
+    is_hi: bool = False,
+    pcm_24k: bool = False,
+) -> tuple[bytes, str]:
     """Synthesize speech with Cartesia Sonic-3 TTS."""
     vid = _CARTESIA_VOICE_IDS.get(voice, voice)
+    out_fmt = (
+        {"container": "raw", "encoding": "pcm_s16le", "sample_rate": 24000}
+        if pcm_24k
+        else {"container": "mp3", "sample_rate": 44100, "bit_rate": 128000}
+    )
     r = _CLIENT.post(
         "https://api.cartesia.ai/tts/bytes",
         headers={
@@ -291,11 +342,13 @@ def _cartesia(text: str, voice: str, key: str, *, is_hi: bool = False) -> tuple[
             "transcript": text,
             "voice": {"mode": "id", "id": vid},
             "language": "hi" if is_hi else "en",
-            "output_format": {"container": "mp3", "sample_rate": 44100, "bit_rate": 128000},
+            "output_format": out_fmt,
         },
     )
     if r.status_code >= 400:
         raise RuntimeError(f"Cartesia TTS {r.status_code}: {r.text[:200]}")
+    if pcm_24k:
+        return _align_pcm16(r.content), "audio/pcm;rate=24000"
     return r.content, "audio/mpeg"
 
 
@@ -305,6 +358,7 @@ def synthesize(
     voice: str | None = None,
     api_key: str | None = None,
     language: str | None = None,
+    output_format: str = "mp3",
 ) -> dict:
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown TTS provider '{provider}'. Use one of {PROVIDERS}.")
@@ -319,12 +373,17 @@ def synthesize(
     is_hi = is_hindi_or_hinglish(raw_text, language)
     lang_norm = (language or "").strip().lower()
     el_lang = None if is_hi else ("en" if lang_norm in ("", "auto", "en", "en-us", "en-in") else None)
+    pcm_24k = output_format == "pcm_24000"
     t0 = time.perf_counter()
     if provider == "elevenlabs":
-        data, media = _elevenlabs(spoken, v, key, is_hi=is_hi, language_code=el_lang)
+        data, media = _elevenlabs(spoken, v, key, is_hi=is_hi, language_code=el_lang, pcm_24k=pcm_24k)
     elif provider == "cartesia":
-        data, media = _cartesia(spoken, v, key, is_hi=is_hi)
+        data, media = _cartesia(spoken, v, key, is_hi=is_hi, pcm_24k=pcm_24k)
+    elif provider == "openai":
+        data, media = _openai(spoken, v, key, pcm_24k=pcm_24k)
+    elif provider == "gemini":
+        data, media = _gemini(spoken, v, key, pcm_24k=pcm_24k)
     else:
-        data, media = {"openai": _openai, "gemini": _gemini, "deepgram": _deepgram}[provider](spoken, v, key)
+        data, media = _deepgram(spoken, v, key, pcm_24k=pcm_24k)
     return {"audio": data, "media_type": media, "voice": v,
             "tts_ms": round((time.perf_counter() - t0) * 1000.0, 2)}

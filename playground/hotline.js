@@ -61,14 +61,16 @@ const PRESETS = {
       "lookup_verified_quotes", "qualify_and_log_lead",
       "product_info", "savings_annual_vs_monthly",
     ],
-    asr_language: "hi",
+    asr_language: "auto",
+    asr: "elevenlabs",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
     prompt: "",
   },
 };
 
-const GATHER_PIE = {
+const CASCADED_PIE = {
+  asr_ms: ["ASR", "#58a6ff"],
   rag_ms: ["RAG", "#3fb950"],
   llm_ms: ["LLM", "#a371f7"],
   tool_ms: ["Tools", "#d29922"],
@@ -91,7 +93,7 @@ const state = {
   pollTimer: null,
   lastTrace: null,
   streamTtfa: [],
-  gatherTtfa: [],
+  cascadedTtfa: [],
 };
 
 function loadKeys() {
@@ -148,10 +150,13 @@ function currentPayload(withNumber = false) {
     preset: state.preset,
     knowledge: state.knowledge,
     model_key: $("model").value || "gemini-flash",
-    voice: state.engine === "gather" ? ($("voice").value || "Sarah") : "Sarah",
+    voice: state.engine === "cascaded_stream" ? ($("voice").value || "Sarah") : "Sarah",
     live_voice: state.engine === "stream" ? ($("voice").value || "Aoede") : "Aoede",
+    asr_provider: $("asr").value || "elevenlabs",
     tts_provider: $("tts").value || "elevenlabs",
     asr_language: $("asrLang").value || "en",
+    endpoint_ms: Number($("endpoint").value || 550),
+    barge_in: $("barge").value || "medium",
     tools_enabled: toolsOn,
     enabled_tools: toolsOn ? enabledToolNames() : [],
     system_prompt: $("sysPrompt").value.trim() || null,
@@ -166,18 +171,18 @@ function currentPayload(withNumber = false) {
 }
 
 function setEngine(eng) {
-  state.engine = eng === "gather" ? "gather" : "stream";
-  const isGather = state.engine === "gather";
+  state.engine = eng === "cascaded_stream" ? "cascaded_stream" : "stream";
+  const isCascaded = state.engine === "cascaded_stream";
   document.querySelectorAll("#engine button").forEach((b) =>
     b.classList.toggle("active", b.dataset.v === state.engine)
   );
-  document.querySelectorAll(".gather-only").forEach((el) => {
-    el.classList.toggle("is-disabled", !isGather);
-    el.querySelectorAll("select, input, button").forEach((c) => { c.disabled = !isGather; });
+  document.querySelectorAll(".cascaded-only").forEach((el) => {
+    el.classList.toggle("is-disabled", !isCascaded);
+    el.querySelectorAll("select, input, button").forEach((c) => { c.disabled = !isCascaded; });
   });
-  $("engineHint").textContent = isGather
-    ? "Gather: Vobiz carrier ASR -> RAG -> LLM -> ElevenLabs/Deepgram/Cartesia MP3 <Play>."
-    : "Stream: Vobiz 16kHz PCM -> Gemini Live -> 24kHz audio with clearAudio barge-in.";
+  $("engineHint").textContent = isCascaded
+    ? "Cascaded Stream: Vobiz 16kHz PCM -> VAD + Barge-in -> BYO ASR -> run_stream() -> 24kHz sentence TTS."
+    : "Live S2S: Vobiz 16kHz PCM -> Gemini Live -> 24kHz audio with clearAudio barge-in.";
   syncVoices();
 }
 
@@ -196,10 +201,13 @@ function applyPreset(key) {
   $("toolsEnabled").checked = p.tools_enabled;
   setToolCheckboxes(p.enabled_tools);
   $("asrLang").value = p.asr_language;
+  if (p.asr && $("asr").options.length && [...$("asr").options].some((o) => o.value === p.asr)) {
+    $("asr").value = p.asr;
+  }
   if ($("tts").options.length && [...$("tts").options].some((o) => o.value === p.tts)) {
     $("tts").value = p.tts;
   }
-  if (state.engine === "gather") syncVoices(p.voice);
+  if (state.engine === "cascaded_stream") syncVoices(p.voice);
 }
 
 function syncVoices(preferred) {
@@ -217,7 +225,7 @@ function syncVoices(preferred) {
 
 // ---- Performance rendering ----
 function renderPie(lat, isStream = true) {
-  const spec = isStream ? STREAM_PIE : GATHER_PIE;
+  const spec = isStream ? STREAM_PIE : CASCADED_PIE;
   const ctx = $("pie").getContext("2d");
   const W = $("pie").width, cx = W / 2, cy = W / 2, r = W / 2 - 6;
   ctx.clearRect(0, 0, W, W);
@@ -242,7 +250,7 @@ function renderPie(lat, isStream = true) {
   }
   ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = "#161b22"; ctx.fill();
   $("latTotal").textContent = String(Math.round(lat?.ttfa_ms || total));
-  $("latSub").textContent = isStream ? "ms TTFA (Stream S2S)" : "ms TTFA (Gather Cascaded)";
+  $("latSub").textContent = isStream ? "ms TTFA (Live S2S)" : "ms TTFA (Cascaded Stream)";
   $("pieLegend").innerHTML = entries.map(([k, v]) =>
     `<div class="pl"><span class="dot" style="background:${spec[k][1]}"></span><span>${spec[k][0]}</span><span>${Math.round(v)}ms (${Math.round((v / total) * 100)}%)</span></div>`
   ).join("");
@@ -322,13 +330,14 @@ function renderCartAndOps(d) {
 
 function formatTurnLatency(t) {
   const l = t.latency || {};
-  const eng = t.engine || (l.ws_ms != null ? "stream" : "gather");
+  const eng = t.engine || (l.ws_ms != null ? "stream" : "cascaded_stream");
   const tools = (t.tools && t.tools.length) ? ` · tools: ${t.tools.join(", ")}` : "";
   if (eng === "stream") {
     const ttfa = Math.round(l.ttfa_ms || 0);
-    return `[stream] TTFA ${ttfa}ms = S2S ${Math.round(l.ws_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms · ${l.audio_chunks || 0} chunks${tools}`;
+    return `[live s2s] TTFA ${ttfa}ms = S2S ${Math.round(l.ws_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms · ${l.audio_chunks || 0} chunks${tools}`;
   }
-  return `[gather] TTFA ${Math.round(l.ttfa_ms || l.total_ms || 0)}ms = RAG ${Math.round(l.rag_ms || 0)}ms + LLM ${Math.round(l.llm_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms + TTS ${Math.round(l.tts_ms || 0)}ms${tools}`;
+  const barge = l.barge_ins ? ` · barge-ins ${l.barge_ins}` : "";
+  return `[${eng}] TTFA ${Math.round(l.ttfa_ms || l.total_ms || 0)}ms = ASR ${Math.round(l.asr_ms || 0)} + RAG ${Math.round(l.rag_ms || 0)} + LLM ${Math.round(l.llm_ms || 0)} + Tools ${Math.round(l.tool_ms || 0)} + TTS ${Math.round(l.tts_ms || 0)}ms${tools}${barge}`;
 }
 
 function renderCallLog(d) {
@@ -370,11 +379,11 @@ function renderCallLog(d) {
     renderPie(lastTimed.latency, isStream);
   }
   const sVals = turns.filter((t) => t.engine === "stream" && t.latency?.ttfa_ms).map((t) => t.latency.ttfa_ms);
-  const gVals = turns.filter((t) => t.engine === "gather" && t.latency?.ttfa_ms).map((t) => t.latency.ttfa_ms);
+  const cVals = turns.filter((t) => t.engine !== "stream" && t.latency?.ttfa_ms).map((t) => t.latency.ttfa_ms);
   if (sVals.length) state.streamTtfa = sVals;
-  if (gVals.length) state.gatherTtfa = gVals;
+  if (cVals.length) state.cascadedTtfa = cVals;
   if (state.streamTtfa.length) $("ttfaStreamMode").textContent = `${percentile(state.streamTtfa, 0.5)}ms`;
-  if (state.gatherTtfa.length) $("ttfaGatherMode").textContent = `${percentile(state.gatherTtfa, 0.5)}ms`;
+  if (state.cascadedTtfa.length) $("ttfaCascadedMode").textContent = `${percentile(state.cascadedTtfa, 0.5)}ms`;
 
   renderEconomics(d.summary, turns, d.config);
   renderCartAndOps(d);
@@ -530,9 +539,13 @@ async function loadModels() {
 async function loadVoices() {
   try {
     const d = await (await fetch(BASE + "/voices", { headers: authHeaders() })).json();
+    const asrList = (d.asr || []).filter((a) => a !== "browser");
+    $("asr").innerHTML = asrList.map((a) => `<option value="${escHtml(a)}">${escHtml(a)}</option>`).join("");
     state.voices = d.tts || {};
-    $("tts").innerHTML = Object.keys(state.voices).map((p) => `<option value="${p}">${p}</option>`).join("");
+    $("tts").innerHTML = Object.keys(state.voices).map((p) => `<option value="${escHtml(p)}">${escHtml(p)}</option>`).join("");
     const saved = loadSavedCfg();
+    const wantAsr = saved.asr && asrList.includes(saved.asr) ? saved.asr : (asrList.includes("elevenlabs") ? "elevenlabs" : asrList[0]);
+    if (wantAsr) $("asr").value = wantAsr;
     const wantTts = saved.tts && state.voices[saved.tts] ? saved.tts : "elevenlabs";
     if (state.voices[wantTts]) $("tts").value = wantTts;
     syncVoices(state.engine === "stream" ? (saved.live_voice || "Aoede") : saved.voice);
@@ -613,6 +626,7 @@ function init() {
     })
   );
   $("topk").addEventListener("input", (e) => { $("topkVal").textContent = e.target.value; });
+  $("endpoint").addEventListener("input", (e) => { $("epVal").textContent = e.target.value; });
   $("temp").addEventListener("input", (e) => { $("tempVal").textContent = (Number(e.target.value) / 10).toFixed(1); });
   $("tts").addEventListener("change", () => syncVoices());
   $("toolsAll").addEventListener("click", () => setToolCheckboxes(null));
