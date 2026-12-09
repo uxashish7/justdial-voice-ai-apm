@@ -26,6 +26,26 @@ def _ffmpeg_exe() -> str:
         return shutil.which("ffmpeg") or "ffmpeg"
 
 
+def is_pcm16_wav(data: bytes, sample_rate: int = ASR_SAMPLE_RATE, channels: int = 1) -> bool:
+    """Return True if data already begins with a matching uncompressed PCM16 RIFF/WAVE header."""
+    if not data or len(data) < 44:
+        return False
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return False
+    pos = 12
+    while pos + 8 <= len(data):
+        chunk_id = data[pos : pos + 4]
+        chunk_sz = struct.unpack_from("<I", data, pos + 4)[0]
+        pos += 8
+        if chunk_id == b"fmt ":
+            if chunk_sz < 16 or pos + 16 > len(data):
+                return False
+            audio_fmt, ch, sr, _byte_rate, _block_align, bits = struct.unpack_from("<HHIIHH", data, pos)
+            return audio_fmt == 1 and ch == channels and sr == sample_rate and bits == 16
+        pos += chunk_sz + (chunk_sz & 1)
+    return False
+
+
 def to_wav(data: bytes, sample_rate: int = ASR_SAMPLE_RATE) -> bytes:
     """Transcode any ffmpeg-readable audio to mono PCM WAV at sample_rate."""
     proc = subprocess.run(

@@ -336,29 +336,112 @@ def lookup_verified_quotes(
 
 # ---- 15. verify caller PIN (phone sessions) ----
 _DIGIT_TRANS = str.maketrans("०१२३४५६७८९", "0123456789")
-_SPOKEN_DIGIT_WORDS = {
-    "0": "0", "zero": "0", "oh": "0", "o": "0", "shunya": "0", "sunya": "0", "sifar": "0",
-    "शून्य": "0", "जीरो": "0", "ज़ीरो": "0", "सिफर": "0", "सिफ़र": "0",
-    "1": "1", "one": "1", "ek": "1", "एक": "1",
-    "2": "2", "two": "2", "do": "2", "दो": "2",
-    "3": "3", "three": "3", "teen": "3", "तीन": "3",
-    "4": "4", "four": "4", "char": "4", "chaar": "4", "चार": "4",
-    "5": "5", "five": "5", "paanch": "5", "panch": "5", "पांच": "5", "पाँच": "5",
-    "6": "6", "six": "6", "chhe": "6", "che": "6", "छह": "6", "छ": "6", "छे": "6",
-    "7": "7", "seven": "7", "saat": "7", "sat": "7", "सात": "7",
-    "8": "8", "eight": "8", "aath": "8", "ath": "8", "आठ": "8",
-    "9": "9", "nine": "9", "nau": "9", "नौ": "9",
+_ZERO_WORDS = {
+    "0", "zero", "oh", "o", "shunya", "sunya", "shoonya",
+    "sifar", "शून्य", "शुन्य", "जीरो", "ज़ीरो", "सिफर", "सिफ़र",
 }
+_UNIT_WORDS = {
+    "one": 1, "ek": 1, "एक": 1,
+    "two": 2, "do": 2, "दो": 2,
+    "three": 3, "teen": 3, "तीन": 3,
+    "four": 4, "char": 4, "chaar": 4, "चार": 4,
+    "five": 5, "paanch": 5, "panch": 5, "पांच": 5, "पाँच": 5,
+    "six": 6, "chhe": 6, "che": 6, "छह": 6, "छ": 6, "छे": 6,
+    "seven": 7, "saat": 7, "sat": 7, "सात": 7,
+    "eight": 8, "aath": 8, "ath": 8, "आठ": 8,
+    "nine": 9, "nau": 9, "नौ": 9,
+}
+_TENS_WORDS = {
+    "twenty": 20, "bees": 20, "बीस": 20,
+    "thirty": 30, "tees": 30, "तीस": 30,
+    "forty": 40, "fourty": 40, "chalis": 40, "chaalis": 40, "चालीस": 40,
+    "fifty": 50, "pachas": 50, "pachaas": 50, "पचास": 50,
+    "sixty": 60, "saath": 60, "सठ": 60, "साठ": 60,
+    "seventy": 70, "sattar": 70, "सत्तर": 70,
+    "eighty": 80, "assi": 80, "अस्सी": 80,
+    "ninety": 90, "nabbe": 90, "नब्बे": 90,
+}
+_COMPOUND_WORDS = {
+    "ten": 10, "das": 10, "दस": 10,
+    "eleven": 11, "gyarah": 11, "ग्यारह": 11,
+    "twelve": 12, "barah": 12, "बारह": 12,
+    "thirteen": 13, "terah": 13, "तेरह": 13,
+    "fourteen": 14, "chaudah": 14, "चौदह": 14,
+    "fifteen": 15, "pandrah": 15, "पंद्रह": 15, "पन्द्रह": 15,
+    "sixteen": 16, "solah": 16, "सोलह": 16,
+    "seventeen": 17, "satrah": 17, "सत्रह": 17,
+    "eighteen": 18, "atharah": 18, "अठारह": 18,
+    "nineteen": 19, "unnees": 19, "उन्नीस": 19,
+    "पच्चीस": 25, "pachchis": 25, "तीस": 30, "पैंतीस": 35,
+    "पैंतालीस": 45, "पचपन": 55, "पैंसठ": 65, "पचहत्तर": 75,
+    "पचासी": 85, "पचानवे": 95,
+}
+_HUNDRED_WORDS = {"hundred", "sau", "सौ"}
+_THOUSAND_WORDS = {"thousand", "hazar", "hazaar", "हज़ार", "हजार"}
 
 
 def _parse_spoken_pin(raw: str) -> str:
-    """Convert raw digits, Devanagari numerals, or Hindi/English digit words into ASCII digits."""
+    """Parse ASCII/Devanagari digits or Hindi/English spoken PIN variants into ASCII digits."""
     norm = str(raw or "").strip().translate(_DIGIT_TRANS)
-    digits_only = re.sub(r"\D+", "", norm)
-    if digits_only:
-        return digits_only
     tokens = re.findall(r"[\w\u0900-\u097F]+", norm.lower())
-    return "".join(_SPOKEN_DIGIT_WORDS[t] for t in tokens if t in _SPOKEN_DIGIT_WORDS)
+    has_scale = any(t in _HUNDRED_WORDS or t in _THOUSAND_WORDS for t in tokens)
+
+    # Pure digits / separators ("40 30", "40-30", "4,030", "४०३०") with no scale words.
+    digits_only = re.sub(r"\D+", "", norm)
+    if digits_only and not has_scale:
+        return digits_only
+
+    # Weighted scale numbers ("चार हज़ार तीस", "four thousand thirty", "4 हज़ार 30").
+    if has_scale:
+        total = 0
+        current = 0
+        for tok in tokens:
+            if tok.isdigit():
+                current += int(tok)
+            elif tok in _ZERO_WORDS:
+                current += 0
+            elif tok in _UNIT_WORDS:
+                current += _UNIT_WORDS[tok]
+            elif tok in _TENS_WORDS:
+                current += _TENS_WORDS[tok]
+            elif tok in _COMPOUND_WORDS:
+                current += _COMPOUND_WORDS[tok]
+            elif tok in _HUNDRED_WORDS:
+                current = (current or 1) * 100
+            elif tok in _THOUSAND_WORDS:
+                total += (current or 1) * 1000
+                current = 0
+        val = total + current
+        return str(val) if val > 0 else ""
+
+    # Sequence of spoken digits or 2-digit pairs ("forty thirty", "चालीस तीस", "four oh three oh").
+    out: list[str] = []
+    pending_tens: int | None = None
+    for tok in tokens:
+        if tok in _ZERO_WORDS:
+            if pending_tens is not None:
+                out.append(str(pending_tens))
+                pending_tens = None
+            out.append("0")
+        elif tok in _UNIT_WORDS:
+            val = _UNIT_WORDS[tok]
+            if pending_tens is not None:
+                out.append(str(pending_tens + val))
+                pending_tens = None
+            else:
+                out.append(str(val))
+        elif tok in _TENS_WORDS:
+            if pending_tens is not None:
+                out.append(str(pending_tens))
+            pending_tens = _TENS_WORDS[tok]
+        elif tok in _COMPOUND_WORDS:
+            if pending_tens is not None:
+                out.append(str(pending_tens))
+                pending_tens = None
+            out.append(str(_COMPOUND_WORDS[tok]))
+    if pending_tens is not None:
+        out.append(str(pending_tens))
+    return "".join(out)
 
 
 def verify_caller_pin(session_id: str, pin: str) -> dict:

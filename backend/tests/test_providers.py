@@ -197,6 +197,27 @@ class ProviderRegistryAndTests(unittest.TestCase):
         self.assertEqual(gm["audio"], b"\x01\x02")
         self.assertEqual(tts_service._default_voice("elevenlabs", None), "Monika (Indian)")
 
+    def test_is_pcm16_wav_and_transcribe_skips_ffmpeg(self) -> None:
+        from app import audio
+
+        wav_16k = audio.pcm_to_wav(b"\x00\x00" * 1600, sample_rate=16000, channels=1, bits=16)
+        wav_24k = audio.pcm_to_wav(b"\x00\x00" * 1600, sample_rate=24000, channels=1, bits=16)
+        self.assertTrue(audio.is_pcm16_wav(wav_16k))
+        self.assertFalse(audio.is_pcm16_wav(wav_24k))
+        self.assertFalse(audio.is_pcm16_wav(b"not-a-wav"))
+
+        class FakeResp:
+            status_code = 200
+
+            @staticmethod
+            def json() -> dict:
+                return {"results": {"channels": [{"alternatives": [{"transcript": "नमस्ते"}]}]}}
+
+        with patch.object(asr_service.audio, "to_wav", side_effect=AssertionError("should skip ffmpeg")), \
+             patch.object(asr_service._CLIENT, "post", return_value=FakeResp()):
+            out = asr_service.transcribe(wav_16k, provider="deepgram", api_key="dg-key", language="auto")
+        self.assertEqual(out["text"], "नमस्ते")
+
 
 if __name__ == "__main__":
     unittest.main()

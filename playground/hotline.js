@@ -1,8 +1,11 @@
 const LS_BASE = "jd_pg_base", LS_KEYS = "jd_pg_keys", LS_PHONE = "jd_hotline_to";
-const DEFAULT_BASE = window.JD_RUNTIME?.DEFAULT_API_BASE ||
+const DEFAULT_BASE = window.JD_API_BASE || window.JD_RUNTIME?.DEFAULT_API_BASE ||
   (location.hostname === "localhost" || location.hostname === "127.0.0.1"
     ? "http://localhost:8100"
     : "https://justdial-voice-api-production.up.railway.app");
+if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
+  localStorage.setItem(LS_BASE, window.JD_API_BASE);
+}
 let BASE = localStorage.getItem(LS_BASE) || DEFAULT_BASE;
 const $ = (id) => document.getElementById(id);
 

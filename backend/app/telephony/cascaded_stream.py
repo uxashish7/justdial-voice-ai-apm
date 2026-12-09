@@ -190,8 +190,8 @@ class CascadedStreamSession:
         tts_lang = "hi" if (preset_key == "hinglish" or asr_lang.startswith("hi")) else "en"
         voice = str(self.ctx.get("voice") or preset["voice"])
 
-        # 1. ASR (16 kHz WAV wrapped in memory, zero ffmpeg needed)
-        wav = audio.pcm_to_wav(pcm_16k, _IN_SAMPLE_RATE, channels=1, bits=16)
+        # 1. ASR (16 kHz mono PCM16 WAV wrapped in memory, bypasses ffmpeg subprocess)
+        wav = audio.pcm_to_wav(pcm_16k, sample_rate=16000, channels=1, bits=16)
         try:
             asr_res = await asyncio.to_thread(
                 asr_service.transcribe, wav, provider=asr_prov, api_key=asr_key, language=asr_lang

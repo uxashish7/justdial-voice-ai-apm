@@ -34,7 +34,8 @@ CONTEXT_PATH = DATA_DIR / "context.md"
 RAG_DIR = DATA_DIR / "rag"
 
 # ---- key registry (presence only) ----
-# Maps a logical capability to the env var that powers it.
+# Maps a logical capability to the public web env var that powers it.
+# Dedicated INBOUND_* telephony keys are intentionally excluded so web routes stay Strict BYO-Key.
 KEY_REGISTRY = {
     "openai": "OPENAI_API_KEY",
     "gemini": "GEMINI_API_KEY",

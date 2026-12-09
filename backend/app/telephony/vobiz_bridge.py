@@ -375,15 +375,40 @@ def _vobiz_creds(request: Request | None = None) -> tuple[str, str, str]:
     return aid, tok, frm
 
 
+_INBOUND_KEY_ENV = {
+    "gemini": ("INBOUND_GEMINI_API_KEY", "GEMINI_API_KEY"),
+    "elevenlabs": ("INBOUND_ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY"),
+    "deepgram": ("INBOUND_DEEPGRAM_API_KEY", "DEEPGRAM_API_KEY"),
+    "openai": ("INBOUND_OPENAI_API_KEY", "OPENAI_API_KEY"),
+    "cartesia": ("INBOUND_CARTESIA_API_KEY", "CARTESIA_API_KEY"),
+}
+
+
+def _telephony_env_key(prov: str) -> str:
+    pair = _INBOUND_KEY_ENV.get(prov)
+    if not pair:
+        return ""
+    return (os.getenv(pair[0]) or os.getenv(pair[1]) or "").strip()
+
+
+def _resolve_inbound_engine(ctx: dict[str, Any], engine: str, call_token: str) -> str:
+    """Avoid 9s Gemini ASR/TTS surprises if inbound cascaded_stream lacks ElevenLabs/Deepgram."""
+    if engine != "cascaded_stream" or call_token:
+        return engine
+    has_el = bool((ctx.get("elevenlabs_key") or "").strip() or _telephony_env_key("elevenlabs"))
+    has_dg = bool((ctx.get("deepgram_key") or "").strip() or _telephony_env_key("deepgram"))
+    has_gm = bool((ctx.get("gemini_key") or "").strip() or _telephony_env_key("gemini"))
+    if not has_el and not has_dg and has_gm:
+        logger.warning(
+            "Inbound call requested cascaded_stream without INBOUND_ELEVENLABS_API_KEY or "
+            "INBOUND_DEEPGRAM_API_KEY; falling back to stream (Gemini Live)."
+        )
+        return "stream"
+    return engine
+
+
 def _resolve_call_keys(request: Request, ctx: dict[str, Any]) -> dict[str, str]:
     keys: dict[str, str] = {}
-    map_env = {
-        "gemini": "GEMINI_API_KEY",
-        "elevenlabs": "ELEVENLABS_API_KEY",
-        "openai": "OPENAI_API_KEY",
-        "deepgram": "DEEPGRAM_API_KEY",
-        "cartesia": "CARTESIA_API_KEY",
-    }
     map_ctx = {
         "gemini": "gemini_key",
         "elevenlabs": "elevenlabs_key",
@@ -402,7 +427,7 @@ def _resolve_call_keys(request: Request, ctx: dict[str, Any]) -> dict[str, str]:
         val = (
             ctx.get(map_ctx[prov])
             or request.headers.get(map_hdr[prov])
-            or os.getenv(map_env[prov])
+            or _telephony_env_key(prov)
             or ""
         ).strip()
         if val:
@@ -605,7 +630,7 @@ def telephony_status(request: Request) -> dict[str, Any]:
         "inbound_profile": inbound or None,
         "phone_number": frm,
         "phone_number_masked": _mask_phone(frm),
-        "gemini_env_ready": bool(os.getenv("GEMINI_API_KEY")),
+        "gemini_env_ready": bool(_telephony_env_key("gemini")),
         "demo_pin": (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip(),
     }
 
@@ -644,7 +669,7 @@ async def telephony_answer(request: Request) -> Response:
 
         ctx = _effective_ctx(call_token, refresh=True)
         canon_sid = _resolve_sid(call_uuid or req_uuid) or call_uuid or req_uuid
-        engine = _normalize_engine(ctx.get("engine"))
+        engine = _resolve_inbound_engine(ctx, _normalize_engine(ctx.get("engine")), call_token)
         if canon_sid:
             _put_call_meta(canon_sid, {
                 "engine": engine,
@@ -1122,18 +1147,12 @@ class VobizStreamRelay:
         session_id = f"tel-{canon_sid}"
 
         ctx = _effective_ctx(call_token, refresh=True)
-        if _normalize_engine(ctx.get("engine")) == "cascaded_stream":
-            env_map = {
-                "gemini": "GEMINI_API_KEY",
-                "elevenlabs": "ELEVENLABS_API_KEY",
-                "openai": "OPENAI_API_KEY",
-                "deepgram": "DEEPGRAM_API_KEY",
-                "cartesia": "CARTESIA_API_KEY",
-            }
+        engine = _resolve_inbound_engine(ctx, _normalize_engine(ctx.get("engine")), call_token)
+        if engine == "cascaded_stream":
             resolved_keys = {
-                prov: str(ctx.get(f"{prov}_key") or os.getenv(env_name) or "").strip()
-                for prov, env_name in env_map.items()
-                if (ctx.get(f"{prov}_key") or os.getenv(env_name) or "").strip()
+                prov: str(ctx.get(f"{prov}_key") or _telephony_env_key(prov) or "").strip()
+                for prov in ("gemini", "elevenlabs", "openai", "deepgram", "cartesia")
+                if (ctx.get(f"{prov}_key") or _telephony_env_key(prov) or "").strip()
             }
             try:
                 await CascadedStreamSession(
@@ -1157,8 +1176,8 @@ class VobizStreamRelay:
                     pass
             return
 
-        gemini_key = str(ctx.get("gemini_key") or os.getenv("GEMINI_API_KEY") or "").strip()
-        openai_key = str(ctx.get("openai_key") or os.getenv("OPENAI_API_KEY") or "").strip()
+        gemini_key = str(ctx.get("gemini_key") or _telephony_env_key("gemini") or "").strip()
+        openai_key = str(ctx.get("openai_key") or _telephony_env_key("openai") or "").strip()
         if not gemini_key:
             _append_call_log(canon_sid, {
                 "ts": round(time.time(), 1),

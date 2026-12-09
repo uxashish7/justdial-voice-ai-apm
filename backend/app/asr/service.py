@@ -160,7 +160,7 @@ def transcribe(raw_audio: bytes, provider: str, api_key: str | None = None,
     if provider not in PROVIDERS:
         raise ValueError(f"Unknown ASR provider '{provider}'. Use one of {PROVIDERS}.")
     t0 = time.perf_counter()
-    wav = audio.to_wav(raw_audio)
+    wav = raw_audio if audio.is_pcm16_wav(raw_audio) else audio.to_wav(raw_audio)
     key = _key(provider, api_key)
     lang = _norm_lang(language)
     raw = {"openai": _openai, "gemini": _gemini, "elevenlabs": _elevenlabs, "deepgram": _deepgram}[provider](wav, key, lang)

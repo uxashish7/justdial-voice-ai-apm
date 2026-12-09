@@ -418,6 +418,52 @@ class TelephonyTests(unittest.TestCase):
             ok_en = tools_registry.dispatch("verify_caller_pin", {"pin": "four zero three zero"}, "tel-pin-word-2")
             self.assertTrue(ok_en.get("verified"))
 
+    def test_spoken_pin_indian_stt_variants(self) -> None:
+        from app.tools import handlers
+
+        variants = [
+            "40 30",
+            "40-30",
+            "4,030",
+            "forty thirty",
+            "four oh three oh",
+            "four zero three zero",
+            "चार जीरो तीन जीरो",
+            "चार ज़ीरो तीन ज़ीरो",
+            "चार शुन्य तीन शुन्य",
+            "चालीस तीस",
+            "चार हज़ार तीस",
+            "४०३०",
+        ]
+        with patch.dict("os.environ", {"PHONE_DEMO_PIN": "4030"}):
+            for idx, v in enumerate(variants):
+                sid = f"tel-stt-var-{idx}"
+                res = handlers.verify_caller_pin(sid, v)
+                self.assertTrue(res.get("verified"), f"Failed variant {v!r}: {res}")
+
+    def test_inbound_key_isolation_and_cascaded_fallback(self) -> None:
+        env = {
+            "GEMINI_API_KEY": "",
+            "OPENAI_API_KEY": "",
+            "ELEVENLABS_API_KEY": "",
+            "DEEPGRAM_API_KEY": "",
+            "INBOUND_GEMINI_API_KEY": "inb-gemini-only",
+        }
+        with patch.dict("os.environ", env), TestClient(app) as client:
+            health = client.get("/health").json()
+            status = client.get("/telephony/status").json()
+        self.assertFalse(health["keys_env"]["gemini"])
+        self.assertTrue(status["gemini_env_ready"])
+
+        with patch.dict("os.environ", env):
+            # Inbound cascaded_stream without ElevenLabs/Deepgram keys falls back to stream
+            self.assertEqual(vobiz_bridge._resolve_inbound_engine({}, "cascaded_stream", ""), "stream")
+            # Outbound call_token keeps cascaded_stream (browser headers supply keys)
+            self.assertEqual(
+                vobiz_bridge._resolve_inbound_engine({"deepgram_key": "dg"}, "cascaded_stream", "tok1"),
+                "cascaded_stream",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
