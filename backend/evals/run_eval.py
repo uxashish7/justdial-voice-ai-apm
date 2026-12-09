@@ -665,8 +665,21 @@ def _run_speech_provider_bench(keys_map: dict[str, str], *, dry_run: bool = Fals
     }
 
 
+_PHONE_HOTLINE_MD = """## 5. Vobiz `+91` Phone Hotline Architecture & Telemetry
+
+- **Workbench UI:** `playground/hotline.html` (+91 Indian DID `+918064264631` via Vobiz)
+- **Live Key Isolation:** Inbound calls resolve `INBOUND_*_API_KEY` (falling back to public env keys only when unset), keeping public web routes Strict BYO-Key (`GET /health` `keys_env` stays `false`).
+
+| Engine Mode | Audio Transport | ASR -> LLM -> TTS Workflow | Barge-In & Auth Gate | Telemetry Slices |
+| :--- | :--- | :--- | :--- | :--- |
+| **`cascaded_stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Server RMS VAD (`550 ms` endpoint) -> Zero-`ffmpeg` PCM WAV (`audio.is_pcm16_wav()`) -> BYO ASR (`Deepgram nova-3` `language=multi` / `ElevenLabs`) -> FAISS RAG + `run_stream()` -> Native `24 kHz` PCM sentence TTS | Sustained RMS `clearAudio` interrupt + `verify_caller_pin` (`PHONE_DEMO_PIN`, Hindi/English spoken PIN parser) | 7-slice Chunk-1 TTFA: `ASR`, `RAG`, `LLM`, `Tools`, `TTS`, `Stream Buf` (`50 ms`), `Other/net` + `endpoint_ms` |
+| **`stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Native Gemini Live S2S (`models/gemini-3.8-live`) audio-to-audio + live FAISS RAG & tool dispatch | Gemini `interrupted` -> `clearAudio` + `verify_caller_pin` gate | `Gemini S2S`, `Tools`, `Stream Buf` (`50 ms`), `Other/net` |
+| **`gather`** *(fallback)* | HTTP Webhooks (`/telephony/answer` -> `/telephony/gather` -> `/telephony/poll`) | Carrier `<Gather>` STT (`en-IN` / `hi-IN` / regional) -> `run_batch()` -> MP3 `<Play>` | Carrier `<Gather>` interrupt + `verify_caller_pin` gate | `RAG`, `LLM`, `Tools`, `TTS` |
+"""
+
+
 def _render_speech_bench_md(speech_bench: dict[str, Any]) -> str:
-    """Render Markdown tables for Multi-Provider ASR & TTS benchmarks."""
+    """Render clean Markdown tables for Multi-Provider ASR & TTS benchmarks."""
     lines = [
         _SPEECH_SECTION_HEADING,
         "",
@@ -677,7 +690,17 @@ def _render_speech_bench_md(speech_bench: dict[str, Any]) -> str:
         "| Provider | Utterance | Language | Latency (ms) | Status | Transcript Preview |",
         "| :--- | :--- | :--- | ---: | :--- | :--- |",
     ]
-    for r in speech_bench.get("asr") or []:
+    notes: list[str] = []
+    asr_all = speech_bench.get("asr") or []
+    asr_ok = [r for r in asr_all if r.get("status") == "ok"]
+    asr_rows = asr_ok or asr_all
+    for r in asr_all:
+        if r.get("status") != "ok":
+            msg = " ".join(str(r.get("error") or r.get("status") or "").split())
+            if len(msg) > 85:
+                msg = msg[:82] + "..."
+            notes.append(f"ASR `{r['provider']}` (`{r['utterance']}`): {msg}")
+    for r in asr_rows:
         lat = f"{r['asr_ms']:.2f}" if r.get("asr_ms") is not None else "-"
         prev = " ".join((r.get("transcript") or r.get("error") or "-").replace("|", "/").split())
         if len(prev) > 64:
@@ -686,15 +709,31 @@ def _render_speech_bench_md(speech_bench: dict[str, Any]) -> str:
 
     lines.extend([
         "",
-        "### TTS Latency Comparison",
+        "### TTS Latency Comparison (`mp3` output)",
         "",
         "| Provider | Voice | Utterance | Language | Latency (ms) | Audio Bytes | Status |",
         "| :--- | :--- | :--- | :--- | ---: | ---: | :--- |",
     ])
-    for r in speech_bench.get("tts") or []:
+    tts_all = speech_bench.get("tts") or []
+    tts_ok = [r for r in tts_all if r.get("status") == "ok"]
+    tts_rows = tts_ok or tts_all
+    for r in tts_all:
+        if r.get("status") != "ok":
+            msg = " ".join(str(r.get("error") or r.get("status") or "").split())
+            if len(msg) > 85:
+                msg = msg[:82] + "..."
+            notes.append(f"TTS `{r['provider']}` (`{r['utterance']}`): {msg}")
+    for r in tts_rows:
         lat = f"{r['tts_ms']:.2f}" if r.get("tts_ms") is not None else "-"
         sz = f"{r['audio_bytes']:,}" if r.get("audio_bytes") else "-"
         lines.append(f"| `{r['provider']}` | `{r['voice']}` | `{r['utterance']}` | `{r['language']}` | {lat} | {sz} | {r['status']} |")
+
+    if notes:
+        seen_notes: list[str] = []
+        for n in notes:
+            if n not in seen_notes:
+                seen_notes.append(n)
+        lines.extend(["", "> **Skipped / Unmet-Quota Providers:** " + "; ".join(seen_notes)])
 
     lines.append("")
     return "\n".join(lines)
@@ -884,6 +923,8 @@ def render_markdown(report: dict[str, Any]) -> str:
     if report.get("speech_bench"):
         lines.extend(["", _render_speech_bench_md(report["speech_bench"]).rstrip()])
 
+    lines.extend(["", _PHONE_HOTLINE_MD.rstrip()])
+
     failures = []
     rag_notes = []
     for m_name, recs in report["results"].items():
@@ -892,7 +933,8 @@ def render_markdown(report: dict[str, Any]) -> str:
                 failures.append((m_name, r))
             elif r.get("rag_answered_without_tool"):
                 rag_notes.append((m_name, r))
-    lines.extend(["", "## 4. Observed Failures & Notes", ""])
+    fail_sec = "6" if report.get("speech_bench") else "5"
+    lines.extend(["", f"## {fail_sec}. Observed Failures & Notes", ""])
     if not failures:
         lines.append("All evaluated cases passed deterministic fact, guardrail, Write/Math tool, and zero-false-write policy checks across all modes.")
     else:
@@ -914,6 +956,21 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _env_key(provider: str) -> str:
+    env_map = {
+        "gemini": ("GEMINI_API_KEY", "INBOUND_GEMINI_API_KEY"),
+        "openai": ("OPENAI_API_KEY", "INBOUND_OPENAI_API_KEY"),
+        "elevenlabs": ("ELEVENLABS_API_KEY", "INBOUND_ELEVENLABS_API_KEY"),
+        "deepgram": ("DEEPGRAM_API_KEY", "INBOUND_DEEPGRAM_API_KEY"),
+        "cartesia": ("CARTESIA_API_KEY", "INBOUND_CARTESIA_API_KEY"),
+    }
+    for var in env_map.get(provider, ()):
+        val = os.getenv(var, "").strip()
+        if val:
+            return val
+    return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Run Justdial Voice AI evals and benchmarks.")
     ap.add_argument("--base-url", default=None, help="Live API base URL; omit for in-process TestClient.")
@@ -931,11 +988,7 @@ def main() -> int:
     args = ap.parse_args()
 
     keys_map = {
-        "gemini": os.getenv("GEMINI_API_KEY", "").strip(),
-        "openai": os.getenv("OPENAI_API_KEY", "").strip(),
-        "elevenlabs": os.getenv("ELEVENLABS_API_KEY", "").strip(),
-        "deepgram": os.getenv("DEEPGRAM_API_KEY", "").strip(),
-        "cartesia": os.getenv("CARTESIA_API_KEY", "").strip(),
+        p: _env_key(p) for p in ("gemini", "openai", "elevenlabs", "deepgram", "cartesia")
     }
     if args.speech_only:
         speech_bench = _run_speech_provider_bench(keys_map, dry_run=args.dry_run)
@@ -968,9 +1021,9 @@ def main() -> int:
         dataset = [c for c in dataset if c["id"] in pick_ids]
 
     selected_modes = [m.strip() for m in args.modes.split(",") if m.strip() in MODES]
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-    elevenlabs_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    gemini_key = keys_map["gemini"]
+    openai_key = keys_map["openai"]
+    elevenlabs_key = keys_map["elevenlabs"]
     use_judge = (not args.dry_run) and (bool(gemini_key) if args.judge is None else args.judge)
 
     if not args.dry_run and not gemini_key and not openai_key:

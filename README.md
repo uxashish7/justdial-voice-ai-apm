@@ -7,26 +7,34 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
 - **Frontend (Vercel):** <https://justdial-voice-apm.vercel.app>
 - **Playground (Workbench):** <https://justdial-voice-apm.vercel.app/playground/playground.html>
 - **Live Voice Agent:** <https://justdial-voice-apm.vercel.app/playground/voice.html>
+- **Phone Hotline (`+91` Vobiz):** <https://justdial-voice-apm.vercel.app/playground/hotline.html>
 - **2D RAG Explorer:** <https://justdial-voice-apm.vercel.app/playground/rag.html>
 - **Backend API (Railway):** <https://justdial-voice-api-production.up.railway.app>
 - **PM Case Study:** *Link to Case Study*
 
-> **Reviewer Quick-Start (BYO-Key):** The public Railway backend hosts zero personal API keys (`keys_env` are all `false`). Open **API Keys / ⚙ Settings** in the top bar (or inside the bottom-right **"Ask Justdial Voice AI"** widget), paste your Gemini API key (and optional ElevenLabs key, or switch ASR/TTS to `browser` / `gemini`), and start chatting or testing voice.
+> **Reviewer Quick-Start (BYO-Key):** Open **API Keys / ⚙ Settings** in the top bar (or inside the bottom-right **"Ask Justdial Voice AI"** widget) to paste your Gemini key and optional ElevenLabs, Deepgram, or Cartesia keys (or switch web ASR/TTS to `browser` / `gemini`). Dedicated `INBOUND_*_API_KEY` variables isolate `+91` inbound phone calls from public web routes.
 
 ## 3-Layer Architecture
 
 1. **Storefront + Embedded Voice Widget (justdial-voice-hub/):**
    - Reskinned Justdial Business & Voice AI Hub (`index.html`, `products.html`, `product.html`, `pricing.html`, `support.html`, `about.html`) driven by `data/catalog.json` (18 Justdial MSME & Voice AI packages across 5 categories, in INR `₹`).
-   - Embedded **"Ask Justdial Voice AI"** widget (`assets/widget.js`) supporting text + live mic VAD endpointing, barge-in interruption, starter prompts, and real-time sync with the site's shopping cart (`assets/cart.js`).
+   - Support page CTA (`support.html`) and embedded **"Ask Justdial Voice AI"** widget (`assets/widget.js`) supporting text + live mic VAD endpointing, barge-in interruption, starter prompts, and real-time sync with the site's shopping cart (`assets/cart.js`).
 2. **Voice LLM PM Workbench (playground/, symlinked at justdial-voice-hub/playground):**
    - **Playground (playground.html):** Batch vs. Streaming comparison, 4 one-click Justdial Persona Presets (*MSME Growth & Smart Assist*, *Support Phase 3 & KYC*, *JD Genie Quote Concierge*, *Hinglish Tier II/III Voice*), RAG vs. RAG-less vs. None toggle, top-k & rerank controls, tool toggles, context/token inspector, ₹ unit-economics telemetry, live Leads & Tickets CRM/Support panel, and per-stage latency bars.
-   - **Live Voice (voice.html):** Turn-based mic → VAD → ASR → LLM → TTS → Web Audio loop with echo-aware barge-in and per-stage Time-to-First-Audio (TTFA) pie chart.
+   - **Live Voice (voice.html):** Cascaded mic → VAD → ASR → LLM → TTS loop with echo-aware barge-in, Gemini Live Speech-to-Speech (`/ws/live`), and per-stage Time-to-First-Audio (TTFA) pie chart.
+   - **Phone Hotline (hotline.html):** Dedicated Vobiz India `+91` telephony console with per-call switching between **Live S2S (Gemini Live)** and **Cascaded Stream** (zero-transcode `24 kHz` PCM `<Stream>` WebSocket + `<Gather>` webhook fallback), Engine A/B p50 TTFA comparison, 7-slice TTFA pie chart, inbound profile override, JSON call trace export, and `verify_caller_pin` auth gate.
    - **RAG Explorer (rag.html):** Interactive 2D PCA + KMeans cluster scatter plot over `215` indexed chunks with live query projection and retrieved-chunk connectors.
 3. **FastAPI Backend (backend/):**
    - **LLM Orchestrator (app/llm/):** Supports Gemini (`gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) with verbatim + summarized conversation memory and native tool calling.
-   - **Tool Registry (app/tools/):** 14 deterministic tools across cart, pricing, annual savings, sorting, product resolution, verified JD Genie quote lookup, lead qualification, and support ticketing in `₹` (`JD-` / `JD-LD-` / `JD-TKT-` IDs).
+   - **Tool Registry (app/tools/):** **15** deterministic tools across cart, pricing, annual savings, sorting, product resolution, verified JD Genie quote lookup, lead qualification, support ticketing (`JD-` / `JD-LD-` / `JD-TKT-` IDs), and PIN-gated phone authorization (`verify_caller_pin` with Hindi/English spoken PIN parsing).
    - **RAG Pipeline (app/rag/):** Prebuilt FAISS `IndexFlatIP` over `215` chunks (`3072`-d `gemini-embedding-2` by default, with `light` OpenAI and `rich` local MiniLM profiles also supported) + LLM/cross-encoder reranking.
-   - **Speech (app/asr/, app/tts/):** Swappable ASR & TTS across ElevenLabs (`scribe_v1` / `eleven_flash_v2_5`, default), Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash-tts`), OpenAI, and browser Web Speech API.
+   - **Speech (app/asr/, app/tts/, app/audio.py):** Swappable ASR & TTS across **Deepgram** (`nova-3` `language=multi` / `aura-2`), **Cartesia** (`sonic-3` TTS), **ElevenLabs** (`scribe_v1` / `eleven_flash_v2_5`, default voice `Monika (Indian)`), **Gemini** (`gemini-3.5-flash-lite` / `gemini-3.8-flash-lite-tts`), **OpenAI**, and **Browser Web Speech API** — with native `pcm_24000` streaming output and zero-`ffmpeg` `is_pcm16_wav()` bypass.
+   - **Telephony (app/telephony/):** Vobiz India REST outbound dialing, `/telephony/answer` XML routing, `VobizStreamRelay` (`Gemini Live` `/ws/vobiz`), and `CascadedStreamSession` (server RMS VAD + `clearAudio` barge-in + sentence-streaming TTS).
+
+## Evaluation, Benchmarks & Tests
+
+- **Benchmark Report:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 16-case RAG vs. RAG-less eval (`evals/run_eval.py`), `_QUERY_CACHE` speedup, Gemini Live `/ws/live` spoken PCM probes, and multi-provider ASR/TTS comparisons.
+- **Unit Test Suite:** `27` unit tests across `backend/tests/` (`test_providers.py`, `test_speech_normalization.py`, `test_telephony.py`, `test_vobiz.py`).
 
 ## Justdial Knowledge & Catalog Highlights
 
@@ -54,4 +62,5 @@ Open:
 - Storefront + Widget: <http://localhost:8200>
 - Playground Workbench: <http://localhost:8200/playground/playground.html>
 - Live Voice Agent: <http://localhost:8200/playground/voice.html>
+- Phone Hotline: <http://localhost:8200/playground/hotline.html>
 - 2D RAG Explorer: <http://localhost:8200/playground/rag.html>

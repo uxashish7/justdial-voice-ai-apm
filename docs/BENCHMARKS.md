@@ -1,114 +1,96 @@
 # Justdial Voice AI — Evaluation & Benchmark Report
 
-This report documents the empirical performance, accuracy, unit-economics, caching, and Speech-to-Speech (`Gemini Live`) benchmarks for **Justdial Voice AI Studio**.
+- **Timestamp (UTC):** 2026-12-09 11:16:54 UTC
+- **Target:** `in-process FastAPI TestClient` (`live`)
+- **Model:** `gemini-flash` (`gemini-3.5-flash-lite`)
+- **Cases Evaluated:** 16 (across `msme`, `support`, `genie`, `hinglish` + guardrails)
+- **Pricing Assumption:** `₹85/USD` (`$0.10/1M` input, `$0.40/1M` output)
+- **Cache Isolation:** `_QUERY_CACHE` cleared before each RAG mode for apples-to-apples cold RAG latency.
 
-- **Pricing Assumption:** `₹85/USD` (`$0.10/1M` input, `$0.40/1M` output for `gemini-3.5-flash-lite`)
-- **Dataset:** [`backend/evals/dataset.json`](../backend/evals/dataset.json) — 16 golden cases across 4 persona presets (`msme`, `support`, `genie`, `hinglish`) plus hallucination and Phase-2 PSTN guardrails.
-- **Re-run Unified Suite (after daily quota reset or with a billed key):**
-  ```bash
-  backend/.venv/bin/python -m evals.run_eval --no-judge --live-ws
-  ```
+## 1. Mode Summary Comparison
 
----
-
-## 1. Cascaded Pipeline Benchmark (Batch vs. Streaming, RAG vs. RAG-less)
-
-- **Timestamp (UTC):** `2026-12-07 15:33:37 UTC` (`in-process FastAPI TestClient`, `0` API errors across all 48 turns)
-- **Model:** `gemini-flash` (`gemini-3.5-flash-lite`), plus `gemini-3.5-flash-lite` LLM-as-judge (`Groundedness` & `Conciseness`, `1–5`)
-- **Methodology Note:** This 48-turn run executed before per-mode `_QUERY_CACHE` clearing was added to `run_eval.py`. Consequently, `rag_batch` measured **cold RAG** embedding lookups (`776.42 ms` p50), whereas `rag_stream` ran immediately afterward with a **warm `_QUERY_CACHE`** (`0.46 ms` p50). See Section 2 for an isolated Cold vs. Warm cache benchmark.
-  *(A subsequent unified run after adding cache-reset was deferred because `gemini-3.5-flash-lite` hit its 500 RPD free-tier quota.)*
-
-| Mode | Avg Prompt Tok | Est. ₹ / 1k Turns | RAG p50 / p95 (ms) | TTFT p50 / p95 (ms) | Total p50 / p95 (ms) | Write/Math Acc % | False-Write % | Read-Lookup Inv % (RAG-Grounded %) | Fact & Guardrail % | Judge Grounded / Concise |
+| Mode | Avg Prompt Tok | Est. ₹ / 1k Turns | Cold RAG p50 / p95 (ms) | TTFT p50 / p95 (ms) | Total p50 / p95 (ms) | Write/Math Acc % | False-Write % | Read-Lookup Inv % (RAG-Grounded %) | Fact & Guardrail % | Judge Grounded / Concise |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `ragless_batch` | 14622.1 | ₹126.07 | 0.0 / 0.0 (no RAG) | 4378.47 / 16988.17 | 4378.60 / 16988.74 | 100.0% | 9.1% | 60.0% (60.0%) | 100.0% | 4.88 / 5.0 |
-| `rag_batch` | 729.5 | ₹7.76 | 776.42 / 1066.04 (cold) | 2927.10 / 19799.07 | 3430.13 / 20487.96 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | 5.0 / 5.0 |
-| `rag_stream` | 729.5 | ₹7.71 | 0.46 / 0.82 (warm) | 2798.62 / 8981.49 | 3046.72 / 9155.15 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | 4.88 / 4.81 |
+| `ragless_batch` | 14622.1 | ₹125.95 | 0.0 / 0.0 | 2615.34 / 3794.99 | 2616.78 / 3795.07 | 100.0% | 18.2% | 60.0% (60.0%) | 100.0% | n/a |
+| `rag_batch` | 729.5 | ₹7.90 | 800.92 / 1117.9 | 2136.22 / 4179.79 | 2699.32 / 4692.96 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
+| `rag_stream` | 727.6 | ₹7.80 | 846.1 / 1086.53 | 1558.63 / 5386.54 | 2673.93 / 6408.17 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
 
-> **RAG vs. RAG-less Impact:** **`95.0%` prompt token reduction** (`14,622.1 → 729.5` tokens/turn) and **`93.8%` LLM API cost reduction** (`₹126.07 → ₹7.76` per 1,000 turns), while cutting False-Write Rate from `9.1%` to **`0.0%`**.
+> **RAG vs. RAG-less Savings:** `95.0%` prompt token reduction (14622.1 → 729.5 tok) and `93.7%` LLM API cost reduction (₹125.95 → ₹7.90 per 1k turns).
 
-### Per-Preset Breakdown (`rag_stream`, `15:33:37 UTC`)
+> **Warm-Cache Speedup (`_QUERY_CACHE` LRU-128, 4 queries):** Cold RAG p50 `813.7 ms` → Warm Cache RAG p50 `0.41 ms` (`1984.6x` faster, `99.9%` retrieval latency reduction).
 
-| Preset | Cases | Fact & Guardrail % | Write/Math Acc % | False-Write % | Avg Prompt Tok | p50 Total (ms) |
+## 2. Per-Preset Breakdown (`rag_stream` / Primary Mode)
+
+| Preset | Cases | Fact Pass % | Write/Math Acc % | False-Write % | Avg Prompt Tok | p50 Total (ms) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `msme` | 5 | 100.0% | 100.0% | 0.0% | 709.2 | 2942.93 |
-| `support` | 4 | 100.0% | 100.0% | 0.0% | 685.5 | 1657.43 |
-| `genie` | 4 | 100.0% | 100.0% | 0.0% | 711.8 | 4873.52 |
-| `hinglish` | 3 | 100.0% | 100.0% | 0.0% | 845.7 | 2907.46 |
+| `msme` | 5 | 100.0% | 100.0% | 0.0% | 709.2 | 2483.93 |
+| `support` | 4 | 100.0% | 100.0% | 0.0% | 685.5 | 2485.69 |
+| `genie` | 4 | 100.0% | 100.0% | 0.0% | 711.8 | 3190.18 |
+| `hinglish` | 3 | 100.0% | 100.0% | 0.0% | 835.7 | 2214.52 |
 
-### Tool Reliability Analysis (Write/Math vs. Read-Lookup)
+## 3. Gemini Live Speech-to-Speech (`/ws/live`) Spoken PCM Probes
 
-- **Write & Math Tool Accuracy (`100.0%` across all 3 modes):** Every transaction/calculation case (`add_to_cart`, `savings_annual_vs_monthly`, `top_k_expensive`, `create_support_ticket`, `qualify_and_log_lead`) fired reliably in `ragless_batch`, `rag_batch`, and `rag_stream`.
-- **False-Write Rate (`0.0%` in RAG vs. `9.1%` in RAG-less):** In `ragless_batch`, `support_instant_kyc_docs` (informational query about accepted KYC documents) erroneously triggered `create_support_ticket`. Focused `top_k=4` RAG context eliminated unnecessary tool misfires (`0.0%` false-write rate across `rag_batch` and `rag_stream`).
-- **Read-Lookup Invocation (`40.0%` raw vs. `100.0%` RAG-Grounded):** On `msme_smart_assist_pricing`, `hinglish_sixer_pricing`, and `hinglish_delhi_ac_quotes` (tagged `tool_policy: "optional_with_rag"`), `rag_batch` and `rag_stream` skipped redundant `product_info` / `lookup_verified_quotes` tool calls because FAISS RAG already injected the exact `₹` catalog and dealer quote chunks into context—answering accurately (`100.0%` fact pass) without an extra LLM tool round-trip. Strict quote lookups requiring multi-dealer filtering (`genie_pune_solar`, `genie_mumbai_spine`) invoked `lookup_verified_quotes` `100%` of the time.
-
----
-
-## 2. Query-Embedding Cache Benchmark (`_QUERY_CACHE` LRU-128)
-
-- **Timestamp (UTC):** `2026-12-07 15:58:30 UTC` (`backend/app/rag/service.py`, 4 representative queries across `msme`, `support`, `genie`, `hinglish`)
-
-| Cache State | Queries | RAG p50 (ms) | RAG p95 (ms) | Notes |
-| :--- | ---: | ---: | ---: | :--- |
-| **Cold Cache** (after `_QUERY_CACHE.clear()`) | 4 | **899.89** | 1115.19 | Includes live `gemini-embedding-001` API round-trip + FAISS top-4 search |
-| **Warm Cache** (`_QUERY_CACHE` LRU-128 hit) | 4 | **0.44** | 0.47 | In-memory NumPy vector reuse + FAISS top-4 search |
-
-> **Cache Speedup:** **`2,045.2×` faster retrieval** (`899.89 ms → 0.44 ms` p50), removing nearly a full second of retrieval latency on repeat caller queries.
-
----
-
-## 3. Native Speech-to-Speech Benchmark (`Gemini Live` `/ws/live`)
-
-- **Timestamp (UTC):** `2026-12-07 15:58:30 UTC` (`models/gemini-3.8-live`, WebSocket voice `Aoede`, `rag` mode with live tools)
-- **Probe Setup:** 4 realistic queries synthesized into spoken audio (`ElevenLabs Monika (Indian)`), decoded to 16 kHz mono Int16 PCM via `ffmpeg`, streamed in 100 ms frames + trailing silence + `audio_end` over `/ws/live`.
-- **Errors:** `0 / 4` (`100%` turn completion & audio streaming success)
-
-| Probe | Preset | Input Audio | TTS Source | Input Transcript Heard | TTFA (ms) | Total (ms) | Output Chunks (24 kHz) | Tools Fired | Error |
+| Probe | Preset | Input Audio | TTS Source | Input Transcript Heard | TTFA (ms) | Total (ms) | Output Chunks | Tools Fired | Error |
 | :--- | :--- | ---: | :--- | :--- | ---: | ---: | ---: | :--- | :--- |
-| `live_genie_solar` | `genie` | 5.02s | `elevenlabs` | Compare verified Pune solar panel dealers under 65,000 rupees per kilowatt. | **418.67** | 14970.56 | 21 | `lookup_verified_quotes` | - |
-| `live_hinglish_ac` | `hinglish` | 4.39s | `elevenlabs` | नमस्ते, मुझे दिल्ली एनसीआर में एसी रिपेयर के वेरीफाइड कोट्स चाहिए। | **735.02** | 16455.60 | 28 | `lookup_verified_quotes` | - |
-| `live_msme_sixer` | `msme` | 2.93s | `elevenlabs` | What is the monthly and annual price of JD Sixer pack? | **1037.77** | 12153.75 | 20 | `add_to_cart`, `annual_pricing` | - |
-| `live_msme_cart` | `msme` | 4.60s | `elevenlabs` | Add JD Sixer Pack growth tier to my cart and calculate annual savings. | **1151.63** | 15803.50 | 26 | `add_to_cart`, `savings_annual_vs_monthly` | - |
+| `live_msme_sixer` | `msme` | 3.03s | `elevenlabs` | What is the monthly and annual price of JD Six-a-Pack? | 1225.0 | 12447.46 | 21 | product_info | - |
+| `live_msme_cart` | `msme` | 4.18s | `elevenlabs` | Add JD Six-Pack Growth Tier to my cart and calculate... | 1365.28 | 13644.88 | 23 | add_to_cart, savings_annual_vs_monthly | - |
+| `live_genie_solar` | `genie` | 5.12s | `elevenlabs` | Compare verified Pune solar panel dealers under ₹65,... | 1013.01 | 18654.49 | 33 | lookup_verified_quotes | - |
+| `live_hinglish_ac` | `hinglish` | 4.0s | `elevenlabs` | नमस्ते, मुझे दिल्ली एनसीआर में एसी रिपेयर के वेरिफाइ... | 3072.92 | 17656.1 | 28 | lookup_verified_quotes | - |
 
-> **Gemini Live S2S Summary:** `4/4` spoken PCM probes streamed 24 kHz audio replies cleanly (`0` errors) with **p50 TTFA `886.39 ms`** and **p95 TTFA `1134.55 ms`** (measured from `audio_end` to first output audio frame, including RAG + tool round-trips).
-
-### Cascaded vs. Native S2S Trade-offs (PM Decision Guide)
-
-| Dimension | Cascaded Pipeline (`ASR → RAG + LLM Stream → TTS`) | Native S2S (`Gemini Live` `/ws/live`) |
-| :--- | :--- | :--- |
-| **Voice Latency (TTFA)** | `~2.8s` LLM TTFT + sentence TTS (`~0.5–1.5s` ElevenLabs/Gemini Flash-Lite TTS) | **Sub-second S2S:** `418.67 ms – 1151.63 ms` TTFA (`886.39 ms` p50) |
-| **Hinglish & `₹` Speech Polish** | Deterministic `normalize_for_speech()` converts `₹6,000/mo` → `"छह हज़ार रुपये प्रति माह"` via Indian voices (`Monika`, `Anika`, `Rivan`) | Good Devanagari ASR & natural prosody, but numeric/currency verbalization relies on model speech behavior rather than custom regex normalization |
-| **Tool & Cost Predictability** | Tight deterministic prompt control, per-stage telemetry (`ASR / RAG / LLM / Tool / TTS`), low `₹7.71 / 1k turns` LLM cost | Native audio-to-audio turn-taking & seamless barge-in; higher per-minute audio token cost; ideal for real-time consumer voice UX |
-
----
+> **Gemini Live S2S Summary:** `4/4` probes streamed spoken audio back (`0` errors), p50 TTFA `1295.14 ms`, p95 TTFA `2816.77 ms` (measured from `audio_end` to first 24 kHz audio chunk).
 
 ## 4. Multi-Provider ASR & TTS Latency Benchmark
 
-- **Timestamp (UTC):** `2026-12-08 21:06:36 UTC` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)
+- **Timestamp (UTC):** `2026-12-09 11:16:54 UTC` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)
 
 ### ASR Latency Comparison
 
 | Provider | Utterance | Language | Latency (ms) | Status | Transcript Preview |
 | :--- | :--- | :--- | ---: | :--- | :--- |
-| `elevenlabs` | `en_jd` | `en` | 1526.74 | ok | JD Verified Annual Package costs 12,000 rupees per year. |
-| `elevenlabs` | `hi_jd` | `hi` | 1248.11 | ok | नमस्ते, मुझे पुणे में तीन kilowatt solar panel का 58,000 रुपय... |
-| `deepgram` | `en_jd` | `en` | - | skipped (no key) | - |
-| `deepgram` | `hi_jd` | `hi` | - | skipped (no key) | - |
-| `openai` | `en_jd` | `en` | - | error | OpenAI ASR error 429: { "error": { "message": "Yo... |
-| `openai` | `hi_jd` | `hi` | - | error | OpenAI ASR error 429: { "error": { "message": "Yo... |
-| `gemini` | `en_jd` | `en` | 8606.54 | ok | Zedi verified annual package cost 12,000 rupees per year. |
-| `gemini` | `hi_jd` | `hi` | 9690.63 | ok | नमस्ते मुझे पुणे में 3 किलोवाट सोलर पैनल का ₹58000 वाला रेट च... |
+| `elevenlabs` | `en_jd` | `en` | 1418.60 | ok | JD Verified annual package costs 12,000 rupees per year. |
+| `elevenlabs` | `hi_jd` | `hi` | 1431.87 | ok | नमस्ते, मुझे पुणे में तीन kilowatt solar panel का 58,000 रुपय... |
+| `deepgram` | `en_jd` | `en` | 1945.37 | ok | JD verified annual package cost 12,000 rupees per year. |
+| `deepgram` | `hi_jd` | `hi` | 847.03 | ok | नमस्ते, मुझे पुणे में तीन किलो watt solar panel का अट्ठावन हज... |
+| `gemini` | `en_jd` | `en` | 1836.60 | ok | JD verified annual package cost 12,000 rupees per year. |
+| `gemini` | `hi_jd` | `hi` | 2353.01 | ok | नमस्ते, मुझे पुणे में 3 kW सोलर पैनल का 58,000 रुपए वाला रेट ... |
 
-### TTS Latency Comparison
+### TTS Latency Comparison (`mp3` output)
 
 | Provider | Voice | Utterance | Language | Latency (ms) | Audio Bytes | Status |
 | :--- | :--- | :--- | :--- | ---: | ---: | :--- |
-| `elevenlabs` | `Anika (Indian)` | `en_jd` | `en` | 490.97 | 62,736 | ok |
-| `elevenlabs` | `Anika (Indian)` | `hi_jd` | `hi` | 468.86 | 85,724 | ok |
-| `deepgram` | `aura-2-asteria-en` | `en_jd` | `en` | - | - | skipped (no key) |
-| `deepgram` | `aura-2-asteria-en` | `hi_jd` | `hi` | - | - | skipped (no key) |
-| `cartesia` | `Tessa (Cartesia)` | `en_jd` | `en` | - | - | skipped (no key) |
-| `cartesia` | `Tessa (Cartesia)` | `hi_jd` | `hi` | - | - | skipped (no key) |
-| `openai` | `nova` | `en_jd` | `en` | - | - | error |
-| `openai` | `nova` | `hi_jd` | `hi` | - | - | error |
-| `gemini` | `Kore` | `en_jd` | `en` | 4144.17 | 43,820 | ok |
-| `gemini` | `Kore` | `hi_jd` | `hi` | 3598.64 | 48,044 | ok |
+| `elevenlabs` | `Anika (Indian)` | `en_jd` | `en` | 617.94 | 66,498 | ok |
+| `elevenlabs` | `Anika (Indian)` | `hi_jd` | `hi` | 379.85 | 86,560 | ok |
+| `deepgram` | `aura-2-asteria-en` | `en_jd` | `en` | 2865.09 | 24,624 | ok |
+| `deepgram` | `aura-2-asteria-en` | `hi_jd` | `hi` | 4602.52 | 56,304 | ok |
+| `cartesia` | `Tessa (Cartesia)` | `en_jd` | `en` | 698.21 | 59,395 | ok |
+| `cartesia` | `Tessa (Cartesia)` | `hi_jd` | `hi` | 778.27 | 98,683 | ok |
+| `gemini` | `Kore` | `en_jd` | `en` | 4793.68 | 43,820 | ok |
+| `gemini` | `Kore` | `hi_jd` | `hi` | 2930.20 | 47,852 | ok |
+
+> **Skipped / Unmet-Quota Providers:** ASR `openai` (`en_jd`): OpenAI ASR error 429: { "error": { "message": "You have no credits remaining. Add ...; ASR `openai` (`hi_jd`): OpenAI ASR error 429: { "error": { "message": "You have no credits remaining. Add ...; TTS `openai` (`en_jd`): OpenAI TTS error 429: { "error": { "message": "You have no credits remaining. Add ...; TTS `openai` (`hi_jd`): OpenAI TTS error 429: { "error": { "message": "You have no credits remaining. Add ...
+
+## 5. Vobiz `+91` Phone Hotline Architecture & Telemetry
+
+- **Workbench UI:** `playground/hotline.html` (+91 Indian DID `+918064264631` via Vobiz)
+- **Live Key Isolation:** Inbound calls resolve `INBOUND_*_API_KEY` (falling back to public env keys only when unset), keeping public web routes Strict BYO-Key (`GET /health` `keys_env` stays `false`).
+
+| Engine Mode | Audio Transport | ASR -> LLM -> TTS Workflow | Barge-In & Auth Gate | Telemetry Slices |
+| :--- | :--- | :--- | :--- | :--- |
+| **`cascaded_stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Server RMS VAD (`550 ms` endpoint) -> Zero-`ffmpeg` PCM WAV (`audio.is_pcm16_wav()`) -> BYO ASR (`Deepgram nova-3` `language=multi` / `ElevenLabs`) -> FAISS RAG + `run_stream()` -> Native `24 kHz` PCM sentence TTS | Sustained RMS `clearAudio` interrupt + `verify_caller_pin` (`PHONE_DEMO_PIN`, Hindi/English spoken PIN parser) | 7-slice Chunk-1 TTFA: `ASR`, `RAG`, `LLM`, `Tools`, `TTS`, `Stream Buf` (`50 ms`), `Other/net` + `endpoint_ms` |
+| **`stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Native Gemini Live S2S (`models/gemini-3.8-live`) audio-to-audio + live FAISS RAG & tool dispatch | Gemini `interrupted` -> `clearAudio` + `verify_caller_pin` gate | `Gemini S2S`, `Tools`, `Stream Buf` (`50 ms`), `Other/net` |
+| **`gather`** *(fallback)* | HTTP Webhooks (`/telephony/answer` -> `/telephony/gather` -> `/telephony/poll`) | Carrier `<Gather>` STT (`en-IN` / `hi-IN` / regional) -> `run_batch()` -> MP3 `<Play>` | Carrier `<Gather>` interrupt + `verify_caller_pin` gate | `RAG`, `LLM`, `Tools`, `TTS` |
+
+## 6. Observed Failures & Notes
+
+- **`ragless_batch` / `msme_smart_assist_pricing`**: tool mismatch (expected ['product_info'], got [])
+- **`ragless_batch` / `support_3phase_roadmap`**: false write tool invoked: ['create_support_ticket']
+- **`ragless_batch` / `support_instant_kyc_docs`**: false write tool invoked: ['create_support_ticket']
+- **`ragless_batch` / `hinglish_sixer_pricing`**: tool mismatch (expected ['product_info'], got [])
+
+**Read-Lookup Notes (`optional_with_rag`):**
+- `rag_batch` / `msme_smart_assist_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
+- `rag_batch` / `hinglish_sixer_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
+- `rag_batch` / `hinglish_delhi_ac_quotes`: answered accurately from retrieved RAG chunks without an extra `lookup_verified_quotes` round-trip.
+- `rag_stream` / `msme_smart_assist_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
+- `rag_stream` / `hinglish_sixer_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
+- `rag_stream` / `hinglish_delhi_ac_quotes`: answered accurately from retrieved RAG chunks without an extra `lookup_verified_quotes` round-trip.
