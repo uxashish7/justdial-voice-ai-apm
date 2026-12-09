@@ -43,12 +43,3 @@
 .presets-bar .preset-btn small { text-align: left; }
 .field.is-disabled, .hint.is-disabled { opacity: .42; pointer-events: none; }
 #engine button { font-size: 12px; line-height: 1.25; }
-.tel-card { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
-.tel-status { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; flex-wrap: wrap; }
-.tel-status small { color: var(--muted); font-family: ui-monospace, monospace; }
-.tel-row { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 0; }
-.tel-row input, .tel-row button { width: 100%; min-width: 0; box-sizing: border-box; }
-.tel-row input { padding: 7px 9px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); font: inherit; font-size: 12px; }
-.tel-row button { font-size: 12px; padding: 7px 10px; }
-#callStatus, #callLog, #callLog .ops-sub { overflow-wrap: anywhere; word-break: break-word; }
-#callLog { max-height: 200px; overflow-y: auto; }

@@ -429,95 +429,6 @@ async function refreshVoiceCartAndOps() {
   }
 }
 
-let callPollTimer = null;
-async function refreshTelephonyStatus() {
-  if (!$("telBadge")) return;
-  try {
-    const d = await (await fetch(BASE + "/telephony/status", { headers: authHeaders() })).json();
-    $("telBadge").textContent = d.configured ? `Ready (Vobiz · ${d.mode})` : "Not configured";
-    $("telBadge").className = "pill " + (d.configured ? "pill-ok" : "pill-muted");
-    if ($("telNumber")) $("telNumber").textContent = d.phone_number || d.phone_number_masked || "+918064264631";
-    if ($("telPin") && d.demo_pin) $("telPin").textContent = d.demo_pin;
-  } catch {
-    $("telBadge").textContent = "Unavailable";
-    $("telBadge").className = "pill pill-muted";
-  }
-}
-
-function renderCallLog(d) {
-  const box = $("callLog");
-  if (!box) return;
-  const turns = (d && d.turns) || [];
-  if (!turns.length) {
-    box.innerHTML = "<em>waiting for caller speech...</em>";
-    return;
-  }
-  const badge = d.verified ? '<div class="ops-tag ops-tag-high">PIN Verified</div>' : '<div class="ops-tag">Read-only (PIN unverified)</div>';
-  box.innerHTML = badge + turns.map((t) => {
-    const tools = (t.tools && t.tools.length) ? ` <span class="ops-tag">${escHtml(t.tools.join(", "))}</span>` : "";
-    return `<div class="ops-item"><div class="ops-sub"><b>Caller:</b> ${escHtml(t.speech || "")}</div>` +
-      `<div class="ops-sub"><b>Agent:</b> ${escHtml(t.reply || "")}${tools}</div></div>`;
-  }).join("");
-  if (d.cart && ((d.cart.items && d.cart.items.length) || d.verified)) renderCartData(d.cart);
-  if (d.ops && ((d.ops.leads && d.ops.leads.length) || (d.ops.tickets && d.ops.tickets.length))) renderOpsData(d.ops);
-}
-
-function pollCallLog(callSid) {
-  if (callPollTimer) { clearInterval(callPollTimer); callPollTimer = null; }
-  let polls = 0;
-  const tick = async () => {
-    polls += 1;
-    try {
-      const d = await (await fetch(BASE + "/telephony/call_log?call_sid=" + encodeURIComponent(callSid))).json();
-      renderCallLog(d);
-    } catch {}
-    if (polls >= 36 && callPollTimer) {
-      clearInterval(callPollTimer);
-      callPollTimer = null;
-    }
-  };
-  tick();
-  callPollTimer = setInterval(tick, 2500);
-}
-
-async function triggerCallNow() {
-  const to = ($("callTo") && $("callTo").value || "").trim();
-  if (!to) { if ($("callStatus")) $("callStatus").textContent = "Enter target phone number in E.164 format (e.g. +919XXXXXXXXX)."; return; }
-  const btn = $("callNowBtn");
-  if (btn) btn.disabled = true;
-  if ($("callStatus")) $("callStatus").textContent = "Dialing via Vobiz...";
-  try {
-    const activeBtn = document.querySelector("#presetsBar .preset-btn.active");
-    const preset = (activeBtn && activeBtn.dataset.preset) || loadSavedCfg().preset_id || "msme";
-    const know = document.querySelector("#knowledge .active")?.dataset.v || "rag";
-    const payload = {
-      to_number: to,
-      preset,
-      knowledge: know,
-      model_key: $("model")?.value || "gemini-flash",
-      voice: state.engine === "cascaded" ? ($("voice")?.value || "Sarah") : "Sarah",
-      tts_provider: $("tts")?.value || "elevenlabs",
-      asr_language: $("asrLang")?.value || (preset === "hinglish" ? "hi" : "en"),
-    };
-    const r = await fetch(BASE + "/telephony/call", {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify(payload),
-    });
-    const d = await r.json();
-    if (!r.ok || d.error) {
-      if ($("callStatus")) $("callStatus").textContent = d.error || ("Call failed (" + r.status + ")");
-      return;
-    }
-    if ($("callStatus")) $("callStatus").textContent = `Call ${d.status} (${d.call_sid}) → ${d.to}`;
-    if (d.call_sid) pollCallLog(d.call_sid);
-  } catch (e) {
-    if ($("callStatus")) $("callStatus").textContent = "Call request failed: " + e.message;
-  } finally {
-    if (btn) btn.disabled = false;
-  }
-}
-
 function finishTurn(lat, mode, meta = null) {
   // Round each additive stage first so displayed TTFA === exact sum of shown stages.
   const r = {
@@ -1191,7 +1102,7 @@ function initSettings() {
       BASE = $("apiBase").value.trim().replace(/\/+$/, "");
       localStorage.setItem(LS_BASE, BASE);
     }
-    refreshHealth(); refreshTelephonyStatus(); loadModels(); loadVoices();
+    refreshHealth(); loadModels(); loadVoices();
   });
 }
 
@@ -1234,8 +1145,6 @@ function init() {
   applySavedControls();
   initSettings();
   if ($("bannerKeysBtn")) $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
-  if ($("callNowBtn")) $("callNowBtn").addEventListener("click", triggerCallNow);
-  refreshTelephonyStatus();
   Promise.all([refreshHealth(), loadModels(), loadVoices()]).then(() => {
     const saved = loadSavedCfg();
     if (!saved.system_prompt) {

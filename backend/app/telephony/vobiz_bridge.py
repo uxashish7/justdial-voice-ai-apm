@@ -7,9 +7,11 @@ Strict BYO-Key isolation through short-lived in-memory call tokens (900s TTL).
 from __future__ import annotations
 
 import asyncio
+import audioop
 import base64
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -40,11 +42,23 @@ def vobiz_mode() -> str:
     return m if m in ("stream", "gather") else "stream"
 
 
+def _normalize_engine(engine: str | None) -> str:
+    e = (engine or "").strip().lower()
+    return e if e in ("stream", "gather") else vobiz_mode()
+
+
 VOBIZ_MODE = vobiz_mode()
 _PLAY_AUDIO_CHUNK_BYTES = 2400  # 50 ms of 24 kHz mono Int16 PCM (48,000 B/s)
 _TTL_SEC = 900.0  # 15 minutes
 _GATHER_TIMEOUT_SEC = 14.0
 _MAX_POLL_ATTEMPTS = 15
+_INR_PER_USD = 85.0
+_MODEL_PRICING_USD_PER_M = {
+    "gemini-flash": {"in": 0.10, "out": 0.40},
+    "gemini-pro": {"in": 1.25, "out": 10.00},
+    "openai-lite": {"in": 0.15, "out": 0.60},
+    "openai-heavy": {"in": 2.50, "out": 10.00},
+}
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _HTTP = SharedAsyncClient(httpx.Timeout(30.0, connect=10.0))
 
@@ -54,6 +68,8 @@ _CALLID_TO_TOKEN: dict[str, tuple[float, str]] = {}
 _SID_ALIASES: dict[str, tuple[float, str]] = {}
 _AUDIO_CLIPS: dict[str, tuple[float, bytes]] = {}
 _CALL_LOGS: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_CALL_META: dict[str, tuple[float, dict[str, Any]]] = {}
+_INBOUND_PROFILE: dict[str, Any] = {}
 _TURN_STATES: dict[str, tuple[float, dict[str, Any]]] = {}
 _BG_TASKS: set[asyncio.Task[Any]] = set()
 
@@ -230,6 +246,91 @@ def _get_call_log(call_id: str) -> list[dict[str, Any]]:
         return list(item[1]) if item else []
 
 
+def _put_call_meta(call_id: str, meta: dict[str, Any]) -> None:
+    canon = _resolve_sid(call_id)
+    if not canon:
+        return
+    now = time.time()
+    with _LOCK:
+        _prune(_CALL_META, now)
+        prev = dict(_CALL_META.get(canon, (0.0, {}))[1])
+        prev.update(meta)
+        _CALL_META[canon] = (now + _TTL_SEC * 5, prev)
+
+
+def _get_call_meta(call_id: str) -> dict[str, Any]:
+    canon = _resolve_sid(call_id)
+    if not canon:
+        return {}
+    now = time.time()
+    with _LOCK:
+        _prune(_CALL_META, now)
+        item = _CALL_META.get(canon)
+        return dict(item[1]) if item else {}
+
+
+def _get_inbound_profile() -> dict[str, Any]:
+    with _LOCK:
+        return dict(_INBOUND_PROFILE)
+
+
+def _set_inbound_profile(profile: dict[str, Any]) -> dict[str, Any]:
+    with _LOCK:
+        _INBOUND_PROFILE.clear()
+        _INBOUND_PROFILE.update(profile)
+        return dict(_INBOUND_PROFILE)
+
+
+def _effective_ctx(call_token: str | None, *, refresh: bool = False) -> dict[str, Any]:
+    """Return call_token context if present, otherwise active inbound profile."""
+    ctx = _get_ctx(call_token, refresh=refresh)
+    if ctx:
+        return ctx
+    return _get_inbound_profile()
+
+
+def _est_cost_inr_per_1k(model_key: str, prompt_tokens: int, out_tokens: int) -> float:
+    rates = _MODEL_PRICING_USD_PER_M.get(model_key, _MODEL_PRICING_USD_PER_M["gemini-flash"])
+    usd = (prompt_tokens * rates["in"] + out_tokens * rates["out"]) / 1_000_000.0
+    return round(usd * 1000.0 * _INR_PER_USD, 2)
+
+
+def _percentile(vals: list[float], pct: float) -> float:
+    if not vals:
+        return 0.0
+    s = sorted(vals)
+    idx = min(len(s) - 1, max(0, math.ceil(pct * len(s)) - 1))
+    return round(float(s[idx]), 2)
+
+
+def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
+    ttfa_all = [float((t.get("latency") or {}).get("ttfa_ms") or 0.0) for t in turns if (t.get("latency") or {}).get("ttfa_ms")]
+    ttfa_stream = [
+        float((t.get("latency") or {}).get("ttfa_ms") or 0.0)
+        for t in turns
+        if t.get("engine") == "stream" and (t.get("latency") or {}).get("ttfa_ms")
+    ]
+    ttfa_gather = [
+        float((t.get("latency") or {}).get("ttfa_ms") or 0.0)
+        for t in turns
+        if t.get("engine") == "gather" and (t.get("latency") or {}).get("ttfa_ms")
+    ]
+    toks = [int((t.get("meta") or {}).get("prompt_tokens") or 0) for t in turns if (t.get("meta") or {}).get("prompt_tokens")]
+    costs = [float((t.get("meta") or {}).get("cost_inr_per_1k") or 0.0) for t in turns if (t.get("meta") or {}).get("cost_inr_per_1k") is not None]
+    total_tools = sum(len(t.get("tools") or []) for t in turns)
+    return {
+        "turn_count": len(turns),
+        "p50_ttfa_ms": _percentile(ttfa_all, 0.50),
+        "p95_ttfa_ms": _percentile(ttfa_all, 0.95),
+        "stream_p50_ttfa_ms": _percentile(ttfa_stream, 0.50) if ttfa_stream else None,
+        "gather_p50_ttfa_ms": _percentile(ttfa_gather, 0.50) if ttfa_gather else None,
+        "avg_prompt_tokens": round(sum(toks) / len(toks), 1) if toks else 0.0,
+        "avg_cost_inr_per_1k": round(sum(costs) / len(costs), 2) if costs else 0.0,
+        "total_tools": total_tools,
+        "dial_ms": meta.get("dial_ms"),
+    }
+
+
 def _public_base(request: Request) -> str:
     host = (
         request.headers.get("x-forwarded-host")
@@ -266,10 +367,28 @@ def _vobiz_creds(request: Request | None = None) -> tuple[str, str, str]:
 
 def _resolve_call_keys(request: Request, ctx: dict[str, Any]) -> dict[str, str]:
     keys: dict[str, str] = {}
-    map_env = {"gemini": "GEMINI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY", "openai": "OPENAI_API_KEY"}
-    map_ctx = {"gemini": "gemini_key", "elevenlabs": "elevenlabs_key", "openai": "openai_key"}
-    map_hdr = {"gemini": "x-gemini-key", "elevenlabs": "x-elevenlabs-key", "openai": "x-openai-key"}
-    for prov in ("gemini", "elevenlabs", "openai"):
+    map_env = {
+        "gemini": "GEMINI_API_KEY",
+        "elevenlabs": "ELEVENLABS_API_KEY",
+        "openai": "OPENAI_API_KEY",
+        "deepgram": "DEEPGRAM_API_KEY",
+        "cartesia": "CARTESIA_API_KEY",
+    }
+    map_ctx = {
+        "gemini": "gemini_key",
+        "elevenlabs": "elevenlabs_key",
+        "openai": "openai_key",
+        "deepgram": "deepgram_key",
+        "cartesia": "cartesia_key",
+    }
+    map_hdr = {
+        "gemini": "x-gemini-key",
+        "elevenlabs": "x-elevenlabs-key",
+        "openai": "x-openai-key",
+        "deepgram": "x-deepgram-key",
+        "cartesia": "x-cartesia-key",
+    }
+    for prov in ("gemini", "elevenlabs", "openai", "deepgram", "cartesia"):
         val = (
             ctx.get(map_ctx[prov])
             or request.headers.get(map_hdr[prov])
@@ -281,10 +400,22 @@ def _resolve_call_keys(request: Request, ctx: dict[str, Any]) -> dict[str, str]:
     return keys
 
 
+_GATHER_LANG_MAP = {
+    "hi": "hi-IN",
+    "ta": "ta-IN",
+    "te": "te-IN",
+    "ml": "ml-IN",
+    "kn": "kn-IN",
+    "en": "en-IN",
+}
+
+
 def _gather_lang(ctx: dict[str, Any]) -> str:
     preset = str(ctx.get("preset") or "msme").lower()
-    asr_lang = str(ctx.get("asr_language") or "").lower()
-    if preset == "hinglish" or asr_lang.startswith("hi"):
+    asr_lang = str(ctx.get("asr_language") or "").strip().lower()
+    if asr_lang in _GATHER_LANG_MAP:
+        return _GATHER_LANG_MAP[asr_lang]
+    if asr_lang.startswith("hi") or (not asr_lang and preset == "hinglish"):
         return "hi-IN"
     return "en-IN"
 
@@ -309,16 +440,16 @@ async def _webhook_params(request: Request) -> dict[str, str]:
     return out
 
 
-async def _play_or_speak_xml(
+async def _play_or_speak_with_meta(
     text: str,
     *,
     base_url: str,
     keys: dict[str, str],
     ctx: dict[str, Any],
     gather_lang: str,
-) -> str:
+) -> tuple[str, str, float]:
     preferred = str(ctx.get("tts_provider") or "elevenlabs").lower()
-    order = [preferred] + [p for p in ("elevenlabs", "gemini", "openai") if p != preferred]
+    order = [preferred] + [p for p in ("elevenlabs", "deepgram", "cartesia", "gemini", "openai") if p != preferred]
     lang_hint = "hi" if gather_lang == "hi-IN" else "en"
     for prov in order:
         key = keys.get(prov)
@@ -337,10 +468,24 @@ async def _play_or_speak_xml(
             if res.get("audio") and res.get("media_type") == "audio/mpeg":
                 clip_id = _put_clip(res["audio"])
                 play_url = _xml_esc(f"{base_url}/telephony/audio/{clip_id}.mp3")
-                return f"<Play>{play_url}</Play>"
+                return f"<Play>{play_url}</Play>", prov, float(res.get("tts_ms") or 0.0)
         except Exception:
             continue
-    return f'<Speak voice="WOMAN" language="en-IN">{_xml_esc(text)}</Speak>'
+    return f'<Speak voice="WOMAN" language="en-IN">{_xml_esc(text)}</Speak>', "vobiz_speak", 0.0
+
+
+async def _play_or_speak_xml(
+    text: str,
+    *,
+    base_url: str,
+    keys: dict[str, str],
+    ctx: dict[str, Any],
+    gather_lang: str,
+) -> str:
+    xml, _, _ = await _play_or_speak_with_meta(
+        text, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
+    )
+    return xml
 
 
 def _gather_xml(inner_xml: str, gather_url: str, gather_lang: str) -> str:
@@ -441,10 +586,13 @@ def _ws_stream_url(base_url: str, call_token: str) -> str:
 @router.get("/status")
 def telephony_status(request: Request) -> dict[str, Any]:
     aid, tok, frm = _vobiz_creds(request)
+    inbound = _get_inbound_profile()
     return {
         "provider": "vobiz",
         "configured": bool(aid and tok and frm),
-        "mode": vobiz_mode(),
+        "mode": _normalize_engine(inbound.get("engine")) if inbound else vobiz_mode(),
+        "default_mode": vobiz_mode(),
+        "inbound_profile": inbound or None,
         "phone_number": frm,
         "phone_number_masked": _mask_phone(frm),
         "gemini_env_ready": bool(os.getenv("GEMINI_API_KEY")),
@@ -484,8 +632,21 @@ async def telephony_answer(request: Request) -> Response:
             if req_uuid:
                 _bind_call_id(req_uuid, call_token)
 
-        ctx = _get_ctx(call_token, refresh=True)
-        if vobiz_mode() == "stream":
+        ctx = _effective_ctx(call_token, refresh=True)
+        canon_sid = _resolve_sid(call_uuid or req_uuid) or call_uuid or req_uuid
+        engine = _normalize_engine(ctx.get("engine"))
+        if canon_sid:
+            _put_call_meta(canon_sid, {
+                "engine": engine,
+                "preset": str(ctx.get("preset") or "msme"),
+                "model_key": str(ctx.get("model_key") or ("gemini-3.8-live" if engine == "stream" else "gemini-flash")),
+                "tts_provider": str(ctx.get("tts_provider") or ("gemini-live" if engine == "stream" else "elevenlabs")),
+                "voice": ctx.get("live_voice") if engine == "stream" else (ctx.get("voice") or "Sarah"),
+                "knowledge": str(ctx.get("knowledge") or "rag"),
+                "tools_enabled": bool(ctx.get("tools_enabled", True)),
+            })
+
+        if engine == "stream":
             ws_url = _ws_stream_url(base_url, call_token)
             return _xml_resp(_stream_xml(ws_url))
 
@@ -522,42 +683,72 @@ async def _process_gather_turn(
     keys: dict[str, str],
     ctx: dict[str, Any],
     gather_lang: str,
+    t_start: float | None = None,
 ) -> None:
     session_id = req.session_id
+    t0 = t_start if t_start is not None else time.perf_counter()
     try:
-        async def _work() -> tuple[dict[str, Any], str]:
+        async def _work() -> tuple[dict[str, Any], str, str, float]:
             res = await run_batch(req)
             txt = (res.get("text") or "").strip()
             err_msg = res.get("error")
             if not txt:
                 txt = f"Sorry, I ran into an issue: {err_msg}" if err_msg else "Sorry, could you repeat your question?"
-            inner_xml = await _play_or_speak_xml(
+            inner_xml, tts_used, synth_ms = await _play_or_speak_with_meta(
                 txt, base_url=base_url, keys=keys, ctx=ctx, gather_lang=gather_lang
             )
-            return {**res, "_reply_text": txt}, inner_xml
+            return {**res, "_reply_text": txt}, inner_xml, tts_used, synth_ms
 
-        result, inner = await asyncio.wait_for(_work(), timeout=_GATHER_TIMEOUT_SEC)
+        result, inner, tts_used, synth_ms = await asyncio.wait_for(_work(), timeout=_GATHER_TIMEOUT_SEC)
         reply_text = result["_reply_text"]
         err = result.get("error")
-        tool_names = [t.get("name", "") for t in (result.get("meta") or {}).get("tool_calls") or []]
+        meta = result.get("meta") or {}
+        lat = result.get("latency") or {}
+        tool_names = [t.get("name", "") for t in meta.get("tool_calls") or []]
+        rag_ms = round(float(lat.get("rag_ms") or 0.0), 2)
+        llm_ms = round(float(lat.get("llm_total_ms") or lat.get("llm_ttft_ms") or 0.0), 2)
+        tool_ms = round(float(lat.get("tool_ms") or 0.0), 2)
+        tts_ms = round(float(synth_ms or 0.0), 2)
+        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        ttfa_ms = round(rag_ms + llm_ms + tool_ms + tts_ms, 2) or total_ms
+        prompt_tok = int(meta.get("prompt_tokens") or 0)
+        out_tok = max(1, round(len(reply_text) / 4)) if reply_text else 0
         _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
+            "engine": "gather",
             "speech": speech,
             "reply": reply_text,
             "tools": tool_names,
             "verified": jd_ops_store.is_phone_verified(session_id),
             "error": err,
+            "latency": {
+                "rag_ms": rag_ms,
+                "llm_ms": llm_ms,
+                "tool_ms": tool_ms,
+                "tts_ms": tts_ms,
+                "ttfa_ms": ttfa_ms,
+                "total_ms": total_ms,
+            },
+            "meta": {
+                "model_key": req.model_key,
+                "tts_provider": tts_used,
+                "prompt_tokens": prompt_tok,
+                "out_tokens": out_tok,
+                "cost_inr_per_1k": _est_cost_inr_per_1k(req.model_key, prompt_tok, out_tok),
+            },
         })
         _put_turn(turn_id, {"status": "done", "inner": inner, "gather_lang": gather_lang})
     except asyncio.TimeoutError:
         logger.warning("Background Vobiz turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, canon_sid)
         _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
+            "engine": "gather",
             "speech": speech,
             "reply": "(timed out — asked caller to repeat)",
             "tools": [],
             "verified": jd_ops_store.is_phone_verified(session_id),
             "error": "timeout",
+            "latency": {"ttfa_ms": round((time.perf_counter() - t0) * 1000.0, 2), "total_ms": round((time.perf_counter() - t0) * 1000.0, 2)},
         })
         _put_turn(turn_id, {"status": "error", "gather_lang": gather_lang})
     except Exception:
@@ -567,6 +758,7 @@ async def _process_gather_turn(
 
 @router.api_route("/gather", methods=["GET", "POST"])
 async def telephony_gather(request: Request) -> Response:
+    t0 = time.perf_counter()
     base_url = _public_base(request)
     call_token = ""
     gather_lang = "en-IN"
@@ -588,7 +780,7 @@ async def telephony_gather(request: Request) -> Response:
         if canon_sid and call_token:
             _bind_call_id(canon_sid, call_token)
 
-        ctx = _get_ctx(call_token, refresh=True)
+        ctx = _effective_ctx(call_token, refresh=True)
         keys = _resolve_call_keys(request, ctx)
         gather_lang = _gather_lang(ctx)
         gather_url = _build_gather_url(base_url, call_token)
@@ -605,33 +797,44 @@ async def telephony_gather(request: Request) -> Response:
         knowledge = str(ctx.get("knowledge") or "rag").lower()
         use_rag = knowledge == "rag"
         use_context = knowledge == "ragless"
-        enabled_tools = list(preset["enabled_tools"])
-        if "verify_caller_pin" not in enabled_tools:
-            enabled_tools.append("verify_caller_pin")
+        tools_enabled = bool(ctx.get("tools_enabled", True))
+        custom_tools = ctx.get("enabled_tools")
+        if not tools_enabled:
+            enabled_tools: list[str] | None = []
+        elif isinstance(custom_tools, list):
+            enabled_tools = list(custom_tools)
+            if "verify_caller_pin" not in enabled_tools:
+                enabled_tools.append("verify_caller_pin")
+        else:
+            enabled_tools = list(preset["enabled_tools"])
+            if "verify_caller_pin" not in enabled_tools:
+                enabled_tools.append("verify_caller_pin")
 
+        base_prompt = (ctx.get("system_prompt") or "").strip() or preset["prompt"]
+        top_k = int(ctx.get("top_k") or preset["top_k"])
         session_id = f"tel-{canon_sid}"
         req = ChatRequest(
             session_id=session_id,
             message=speech,
             model_key=str(ctx.get("model_key") or "gemini-flash"),
             mode="batch",
-            system_prompt=f"{preset['prompt']}\n\n{_PHONE_RULES}",
-            response_length="low",
+            system_prompt=f"{base_prompt}\n\n{_PHONE_RULES}",
+            response_length=str(ctx.get("response_length") or "low"),
             verbatim_turns=6,
             use_context=use_context,
-            temperature=0.3,
+            temperature=float(ctx.get("temperature") if ctx.get("temperature") is not None else 0.3),
             keys=keys,
-            tools_enabled=True,
+            tools_enabled=tools_enabled,
             enabled_tools=enabled_tools,
             use_rag=use_rag,
-            top_k=min(int(preset["top_k"]), 3),
+            top_k=max(1, min(top_k, 8)),
             rerank=False,
         )
 
         turn_id = secrets.token_urlsafe(12)
         _put_turn(turn_id, {"status": "pending", "gather_lang": gather_lang})
         task = asyncio.create_task(
-            _process_gather_turn(turn_id, canon_sid, speech, req, base_url, keys, ctx, gather_lang)
+            _process_gather_turn(turn_id, canon_sid, speech, req, base_url, keys, ctx, gather_lang, t_start=t0)
         )
         _BG_TASKS.add(task)
         task.add_done_callback(_BG_TASKS.discard)
@@ -656,7 +859,7 @@ async def telephony_poll(request: Request) -> Response:
         except ValueError:
             attempt = 1
 
-        ctx = _get_ctx(call_token, refresh=True)
+        ctx = _effective_ctx(call_token, refresh=True)
         gather_lang = _gather_lang(ctx)
         gather_url = _build_gather_url(base_url, call_token)
 
@@ -677,14 +880,75 @@ async def telephony_poll(request: Request) -> Response:
         return _snag_xml(_build_gather_url(base_url, call_token), gather_lang)
 
 
-class CallBody(BaseModel):
-    to_number: str = Field(min_length=7, max_length=24)
+class InboundConfigBody(BaseModel):
+    engine: str | None = None
     preset: str = "msme"
     knowledge: str = "rag"
     model_key: str = "gemini-flash"
     voice: str | None = None
+    live_voice: str | None = None
     tts_provider: str = "elevenlabs"
     asr_language: str | None = None
+    tools_enabled: bool = True
+    enabled_tools: list[str] | None = None
+    system_prompt: str | None = None
+    top_k: int | None = None
+    response_length: str = "low"
+    temperature: float = 0.3
+
+
+class CallBody(InboundConfigBody):
+    to_number: str = Field(min_length=7, max_length=24)
+
+
+def _ctx_from_body(body: InboundConfigBody, request: Request | None = None) -> dict[str, Any]:
+    preset_key = body.preset if body.preset in _PHONE_PRESETS else "msme"
+    preset = _PHONE_PRESETS[preset_key]
+    engine = _normalize_engine(body.engine)
+    hdrs = request.headers if request is not None else {}
+    return {
+        "gemini_key": (hdrs.get("x-gemini-key") or "").strip(),
+        "elevenlabs_key": (hdrs.get("x-elevenlabs-key") or "").strip(),
+        "openai_key": (hdrs.get("x-openai-key") or "").strip(),
+        "deepgram_key": (hdrs.get("x-deepgram-key") or "").strip(),
+        "cartesia_key": (hdrs.get("x-cartesia-key") or "").strip(),
+        "engine": engine,
+        "preset": preset_key,
+        "knowledge": body.knowledge,
+        "model_key": body.model_key,
+        "voice": body.voice or preset["voice"],
+        "live_voice": body.live_voice or (body.voice if engine == "stream" else None) or "Aoede",
+        "tts_provider": body.tts_provider,
+        "asr_language": body.asr_language or preset["asr_language"],
+        "tools_enabled": bool(body.tools_enabled),
+        "enabled_tools": list(body.enabled_tools) if isinstance(body.enabled_tools, list) else None,
+        "system_prompt": (body.system_prompt or "").strip() or None,
+        "top_k": body.top_k,
+        "response_length": body.response_length or "low",
+        "temperature": body.temperature,
+    }
+
+
+@router.get("/inbound_config")
+def get_inbound_config() -> dict[str, Any]:
+    prof = _get_inbound_profile()
+    return {"active": bool(prof), "default_mode": vobiz_mode(), "profile": prof or None}
+
+
+@router.post("/inbound_config")
+def set_inbound_config(body: InboundConfigBody) -> dict[str, Any]:
+    # Never store client API keys globally; inbound calls use server env keys with active persona/engine config.
+    cfg = _ctx_from_body(body, None)
+    for k in ("gemini_key", "elevenlabs_key", "openai_key", "deepgram_key", "cartesia_key"):
+        cfg.pop(k, None)
+    saved = _set_inbound_profile(cfg)
+    return {"active": True, "profile": saved}
+
+
+@router.delete("/inbound_config")
+def clear_inbound_config() -> dict[str, Any]:
+    _set_inbound_profile({})
+    return {"active": False, "default_mode": vobiz_mode()}
 
 
 @router.post("/call")
@@ -703,24 +967,15 @@ async def telephony_call(body: CallBody, request: Request):
             content={"error": "Invalid phone number. Use E.164 format, e.g. +919876543210."},
         )
 
-    preset_key = body.preset if body.preset in _PHONE_PRESETS else "msme"
-    preset = _PHONE_PRESETS[preset_key]
+    ctx = _ctx_from_body(body, request)
+    engine = ctx["engine"]
     call_token = secrets.token_urlsafe(16)
-    _put_ctx(call_token, {
-        "gemini_key": (request.headers.get("x-gemini-key") or "").strip(),
-        "elevenlabs_key": (request.headers.get("x-elevenlabs-key") or "").strip(),
-        "openai_key": (request.headers.get("x-openai-key") or "").strip(),
-        "preset": preset_key,
-        "knowledge": body.knowledge,
-        "model_key": body.model_key,
-        "voice": body.voice or preset["voice"],
-        "tts_provider": body.tts_provider,
-        "asr_language": body.asr_language or preset["asr_language"],
-    })
+    _put_ctx(call_token, ctx)
 
     answer_url = f"{_public_base(request)}/telephony/answer?{urlencode({'call_token': call_token})}"
     vobiz_url = f"https://api.vobiz.ai/api/v1/Account/{aid}/Call/"
     client = _HTTP.get()
+    t_dial = time.perf_counter()
     try:
         r = await client.post(
             vobiz_url,
@@ -738,6 +993,7 @@ async def telephony_call(body: CallBody, request: Request):
         )
     except httpx.HTTPError as e:
         return JSONResponse(status_code=502, content={"error": f"Vobiz request failed: {e}"})
+    dial_ms = round((time.perf_counter() - t_dial) * 1000.0, 2)
 
     if r.status_code >= 400:
         try:
@@ -752,12 +1008,23 @@ async def telephony_call(body: CallBody, request: Request):
     status = str(data.get("message") or "queued")
     if call_id:
         _bind_call_id(call_id, call_token)
+        _put_call_meta(call_id, {
+            "engine": engine,
+            "preset": ctx["preset"],
+            "model_key": ctx["model_key"],
+            "tts_provider": ctx["tts_provider"],
+            "voice": ctx["live_voice"] if engine == "stream" else ctx["voice"],
+            "knowledge": ctx["knowledge"],
+            "tools_enabled": ctx["tools_enabled"],
+            "dial_ms": dial_ms,
+        })
     return {
         "call_sid": call_id,
         "status": status,
         "to": to_num,
         "provider": "vobiz",
-        "mode": vobiz_mode(),
+        "mode": engine,
+        "dial_ms": dial_ms,
     }
 
 
@@ -766,6 +1033,8 @@ def telephony_call_log(call_sid: str) -> dict[str, Any]:
     raw_sid = (call_sid or "").strip()
     canon_sid = _resolve_sid(raw_sid) or raw_sid
     session_id = f"tel-{canon_sid}" if canon_sid else ""
+    turns = _get_call_log(canon_sid) if canon_sid else []
+    meta = _get_call_meta(canon_sid) if canon_sid else {}
     items = cart_store.get(session_id) if session_id else []
     leads = jd_ops_store.get_leads(session_id) if session_id else []
     tickets = jd_ops_store.get_tickets(session_id) if session_id else []
@@ -773,7 +1042,9 @@ def telephony_call_log(call_sid: str) -> dict[str, Any]:
         "call_sid": canon_sid,
         "session_id": session_id,
         "verified": jd_ops_store.is_phone_verified(session_id) if session_id else False,
-        "turns": _get_call_log(canon_sid) if canon_sid else [],
+        "config": meta,
+        "summary": _summarize_call(turns, meta),
+        "turns": turns,
         "cart": {
             "items": items,
             "monthly_total": sum(i["price_monthly"] * i["seats"] for i in items),
@@ -834,12 +1105,13 @@ class VobizStreamRelay:
         canon_sid = _resolve_sid(raw_call_id) or raw_call_id
         session_id = f"tel-{canon_sid}"
 
-        ctx = _get_ctx(call_token, refresh=True)
+        ctx = _effective_ctx(call_token, refresh=True)
         gemini_key = str(ctx.get("gemini_key") or os.getenv("GEMINI_API_KEY") or "").strip()
         openai_key = str(ctx.get("openai_key") or os.getenv("OPENAI_API_KEY") or "").strip()
         if not gemini_key:
             _append_call_log(canon_sid, {
                 "ts": round(time.time(), 1),
+                "engine": "stream",
                 "speech": "(stream start)",
                 "reply": "Missing Gemini API key for Vobiz stream.",
                 "tools": [],
@@ -854,17 +1126,39 @@ class VobizStreamRelay:
 
         preset_key = str(ctx.get("preset") or "msme").lower()
         preset = _PHONE_PRESETS.get(preset_key, _PHONE_PRESETS["msme"])
+        tools_enabled = bool(ctx.get("tools_enabled", True))
+        custom_tools = ctx.get("enabled_tools")
+        enabled_tools = None
+        if not tools_enabled:
+            enabled_tools = []
+        elif isinstance(custom_tools, list):
+            enabled_tools = list(custom_tools)
+            if "verify_caller_pin" not in enabled_tools:
+                enabled_tools.append("verify_caller_pin")
+        base_prompt = (ctx.get("system_prompt") or "").strip() or preset["prompt"]
+        top_k = max(1, min(int(ctx.get("top_k") or preset["top_k"]), 8))
+        live_voice = str(ctx.get("live_voice") or ctx.get("voice") or "Aoede")
         start_cfg = {
             "knowledge": str(ctx.get("knowledge") or "rag").lower(),
-            "top_k": min(int(preset["top_k"]), 3),
-            "tools_enabled": True,
-            "enabled_tools": None,  # Expose all 15 tools (write tools PIN-gated on tel- sessions)
-            "system_prompt": f"{preset['prompt']}\n\n{_PHONE_RULES}",
-            "voice": ctx.get("live_voice") or ctx.get("voice") or "Aoede",
+            "top_k": top_k,
+            "tools_enabled": tools_enabled,
+            "enabled_tools": enabled_tools,
+            "system_prompt": f"{base_prompt}\n\n{_PHONE_RULES}",
+            "voice": live_voice,
             "openai_key": openai_key,
         }
+        _put_call_meta(canon_sid, {
+            "engine": "stream",
+            "preset": preset_key,
+            "model_key": "gemini-3.8-live",
+            "tts_provider": "gemini-live",
+            "voice": live_voice,
+            "knowledge": start_cfg["knowledge"],
+            "tools_enabled": tools_enabled,
+        })
         setup_payload = gemini_live.build_setup_payload(start_cfg)
         url = f"{gemini_live._GEMINI_WS_BASE}?key={gemini_key}"
+        turn_clock = {"speech_ts": 0.0, "model_speaking": False}
 
         try:
             async with self.connect_fn(
@@ -877,6 +1171,7 @@ class VobizStreamRelay:
                     err_msg = (setup_ack["error"] or {}).get("message") or str(setup_ack["error"])
                     _append_call_log(canon_sid, {
                         "ts": round(time.time(), 1),
+                        "engine": "stream",
                         "speech": "(stream setup)",
                         "reply": "",
                         "tools": [],
@@ -885,9 +1180,9 @@ class VobizStreamRelay:
                     })
                     return
 
-                t_up = asyncio.create_task(self._vobiz_to_gemini(gemini_ws))
+                t_up = asyncio.create_task(self._vobiz_to_gemini(gemini_ws, turn_clock))
                 t_dn = asyncio.create_task(
-                    self._gemini_to_vobiz(gemini_ws, stream_id, canon_sid, session_id, gemini_key, start_cfg)
+                    self._gemini_to_vobiz(gemini_ws, stream_id, canon_sid, session_id, gemini_key, start_cfg, turn_clock)
                 )
                 done, pending = await asyncio.wait({t_up, t_dn}, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
@@ -913,7 +1208,7 @@ class VobizStreamRelay:
             except Exception:
                 pass
 
-    async def _vobiz_to_gemini(self, gemini_ws: Any) -> None:
+    async def _vobiz_to_gemini(self, gemini_ws: Any, turn_clock: dict[str, Any]) -> None:
         while True:
             msg_ws = await self.vobiz_ws.receive()
             if msg_ws.get("type") == "websocket.disconnect":
@@ -936,6 +1231,12 @@ class VobizStreamRelay:
                     continue
                 if not raw_pcm:
                     continue
+                if not turn_clock.get("model_speaking"):
+                    try:
+                        if len(raw_pcm) >= 2 and audioop.rms(raw_pcm[: len(raw_pcm) - (len(raw_pcm) % 2)], 2) > 400:
+                            turn_clock["speech_ts"] = time.perf_counter()
+                    except audioop.error:
+                        pass
                 clean_b64 = base64.b64encode(raw_pcm).decode("ascii")
                 await gemini_ws.send(json.dumps({
                     "realtimeInput": {
@@ -953,27 +1254,57 @@ class VobizStreamRelay:
         session_id: str,
         gemini_key: str,
         start_cfg: dict[str, Any],
+        turn_clock: dict[str, Any],
     ) -> None:
         awaiting_tool_audio = False
         in_buf: list[str] = []
         out_buf: list[str] = []
         turn_tools: list[str] = []
+        tool_ms_acc = 0.0
+        first_audio_ts = 0.0
+        audio_chunks = 0
 
         def _flush_turn(err_text: str | None = None) -> None:
+            nonlocal tool_ms_acc, first_audio_ts, audio_chunks
             speech_txt = "".join(in_buf).strip()
             reply_txt = "".join(out_buf).strip()
             if speech_txt or reply_txt or turn_tools or err_text:
+                now_ts = time.perf_counter()
+                ref_ts = float(turn_clock.get("speech_ts") or 0.0)
+                span_ms = max(0.0, (first_audio_ts - ref_ts) * 1000.0) if (first_audio_ts and ref_ts) else 0.0
+                tool_ms = round(tool_ms_acc, 2)
+                ws_ms = round(max(0.0, span_ms - tool_ms), 2)
+                ttfa_ms = round(ws_ms + tool_ms, 2)
+                total_ms = round(max(0.0, (now_ts - ref_ts) * 1000.0), 2) if ref_ts else ttfa_ms
                 _append_call_log(canon_sid, {
                     "ts": round(time.time(), 1),
+                    "engine": "stream",
                     "speech": speech_txt or "(voice)",
                     "reply": reply_txt,
                     "tools": list(turn_tools),
                     "verified": jd_ops_store.is_phone_verified(session_id),
                     "error": err_text,
+                    "latency": {
+                        "ws_ms": ws_ms,
+                        "tool_ms": tool_ms,
+                        "ttfa_ms": ttfa_ms,
+                        "total_ms": total_ms,
+                        "audio_chunks": audio_chunks,
+                    },
+                    "meta": {
+                        "model_key": "gemini-3.8-live",
+                        "tts_provider": "gemini-live",
+                        "voice": start_cfg.get("voice"),
+                    },
                 })
             in_buf.clear()
             out_buf.clear()
             turn_tools.clear()
+            tool_ms_acc = 0.0
+            first_audio_ts = 0.0
+            audio_chunks = 0
+            turn_clock["speech_ts"] = 0.0
+            turn_clock["model_speaking"] = False
 
         try:
             async for raw in gemini_ws:
@@ -992,19 +1323,26 @@ class VobizStreamRelay:
                 if sc:
                     if sc.get("interrupted"):
                         awaiting_tool_audio = False
+                        turn_clock["model_speaking"] = False
                         await self.vobiz_ws.send_json({"event": "clearAudio", "streamId": stream_id})
                     in_tr = sc.get("inputTranscription")
                     if isinstance(in_tr, dict) and in_tr.get("text"):
+                        if not turn_clock.get("speech_ts"):
+                            turn_clock["speech_ts"] = time.perf_counter()
                         in_buf.append(in_tr["text"])
                     out_tr = sc.get("outputTranscription")
                     if isinstance(out_tr, dict) and out_tr.get("text"):
                         awaiting_tool_audio = False
+                        turn_clock["model_speaking"] = True
                         out_buf.append(out_tr["text"])
                     mt = sc.get("modelTurn") or {}
                     for part in mt.get("parts") or []:
                         inline = part.get("inlineData")
                         if inline and inline.get("data"):
                             awaiting_tool_audio = False
+                            turn_clock["model_speaking"] = True
+                            if not first_audio_ts:
+                                first_audio_ts = time.perf_counter()
                             try:
                                 pcm_out = base64.b64decode(inline["data"])
                             except Exception:
@@ -1013,6 +1351,7 @@ class VobizStreamRelay:
                                 chunk_b64 = base64.b64encode(
                                     pcm_out[i : i + _PLAY_AUDIO_CHUNK_BYTES]
                                 ).decode("ascii")
+                                audio_chunks += 1
                                 await self.vobiz_ws.send_json({
                                     "event": "playAudio",
                                     "streamId": stream_id,
@@ -1036,9 +1375,11 @@ class VobizStreamRelay:
                     for fc in fn_calls:
                         name = fc.get("name", "")
                         args = fc.get("args") or {}
+                        t_tool = time.perf_counter()
                         result = await asyncio.to_thread(
                             gemini_live.dispatch_live_tool, name, args, session_id, gemini_key, start_cfg
                         )
+                        tool_ms_acc += (time.perf_counter() - t_tool) * 1000.0
                         turn_tools.append(name)
                         fn_responses.append({
                             "id": fc.get("id"),
@@ -1049,6 +1390,7 @@ class VobizStreamRelay:
 
                 if payload.get("toolCallCancellation"):
                     awaiting_tool_audio = False
+                    turn_clock["model_speaking"] = False
                     await self.vobiz_ws.send_json({"event": "clearAudio", "streamId": stream_id})
         finally:
             _flush_turn()

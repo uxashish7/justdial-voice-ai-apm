@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Justdial Voice LLM PM Workbench — Phone Hotline</title>
+  <link rel="icon" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="playground.css" />
+  <script src="runtime-config.js"></script>
+  <link rel="stylesheet" href="voice.css" />
+  <link rel="stylesheet" href="hotline.css" />
+</head>
+<body>
+  <header class="pg-top">
+    <div class="brand">Justdial <span>Voice LLM PM Workbench · Phone Hotline</span></div>
+    <div class="top-right">
+      <span id="status" class="pill pill-muted">idle</span>
+      <a class="btn btn-ghost" href="../index.html">&#8592; Justdial Business Hub</a>
+      <button id="settingsBtn" class="btn btn-ghost">API keys</button>
+      <a class="btn btn-ghost" href="playground.html">Playground</a>
+      <a class="btn btn-ghost" href="voice.html">Live Voice</a>
+      <a class="btn btn-ghost btn-active" href="hotline.html" aria-current="page">Phone Hotline</a>
+      <a class="btn btn-ghost" href="rag.html">RAG Explorer</a>
+    </div>
+  </header>
+
+  <main class="voice-grid">
+    <!-- Left: Full Agent Switching Controls -->
+    <aside class="panel controls">
+      <h2>Phone pipeline</h2>
+
+      <label class="field">
+        <span>Phone Engine</span>
+        <div class="seg" id="engine">
+          <button type="button" data-v="stream" class="active">Stream (Gemini Live S2S)</button>
+          <button type="button" data-v="gather">Gather (Cascaded)</button>
+        </div>
+        <small class="hint" id="engineHint">Stream: Vobiz 16kHz PCM &#8594; Gemini Live &#8594; 24kHz audio with clearAudio barge-in.</small>
+      </label>
+
+      <div class="field">
+        <span>Justdial Persona Presets</span>
+        <div id="presetsBar" class="presets-bar">
+          <button type="button" class="preset-btn active" data-preset="msme"><span>MSME Growth &amp; Smart Assist</span><small>RAG · k=4 · 12 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="support"><span>Support Phase 3 &amp; KYC</span><small>RAG · k=5 · Ticket Tool ON</small></button>
+          <button type="button" class="preset-btn" data-preset="genie"><span>JD Genie Quote Concierge</span><small>RAG · k=4 · 2 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="hinglish"><span>Hinglish Tier II/III Voice</span><small>Auto/Hinglish · RAG · k=4 · 4 Tools ON</small></button>
+        </div>
+      </div>
+
+      <label class="field gather-only">
+        <span>Carrier ASR Language (Vobiz Gather)</span>
+        <select id="asrLang">
+          <option value="en" selected>English (en-IN)</option>
+          <option value="hi">Hindi (hi-IN)</option>
+          <option value="ta">Tamil (ta-IN)</option>
+          <option value="te">Telugu (te-IN)</option>
+          <option value="ml">Malayalam (ml-IN)</option>
+          <option value="kn">Kannada (kn-IN)</option>
+        </select>
+        <small class="hint">In Gather mode, Vobiz handles telecom speech-to-text before posting to backend.</small>
+      </label>
+
+      <label class="field gather-only"><span>TTS (text-to-speech)</span><select id="tts"></select></label>
+      <label class="field"><span>Voice</span><select id="voice"></select></label>
+
+      <hr class="sep" />
+      <label class="field gather-only"><span>Model</span><select id="model"></select></label>
+
+      <label class="field"><span>Knowledge</span>
+        <div class="seg" id="knowledge">
+          <button type="button" data-v="ragless">RAGless</button>
+          <button type="button" data-v="rag" class="active">RAG</button>
+          <button type="button" data-v="none">None</button>
+        </div>
+      </label>
+
+      <label class="field">
+        <span>RAG top-k: <b id="topkVal">4</b></span>
+        <input type="range" id="topk" min="1" max="8" step="1" value="4" />
+      </label>
+
+      <label class="field gather-only">
+        <span>Response length</span>
+        <div class="seg" id="respLen">
+          <button type="button" data-v="low" class="active">Low</button>
+          <button type="button" data-v="medium">Med</button>
+          <button type="button" data-v="high">High</button>
+        </div>
+      </label>
+
+      <label class="field gather-only">
+        <span>Temperature: <b id="tempVal">0.3</b></span>
+        <input type="range" id="temp" min="0" max="10" step="1" value="3" />
+      </label>
+
+      <div class="field toggle-row">
+        <span>Tools</span>
+        <label class="switch"><input type="checkbox" id="toolsEnabled" checked /><span class="slider"></span></label>
+      </div>
+      <details class="tools-box">
+        <summary>Per-tool overrides (write tools remain PIN-gated)</summary>
+        <div class="tools-actions">
+          <button type="button" id="toolsAll" class="btn mini">All</button>
+          <button type="button" id="toolsNone" class="btn mini">None</button>
+        </div>
+        <div id="toolList" class="tool-list"></div>
+      </details>
+
+      <details class="sys-box">
+        <summary>System prompt override</summary>
+        <textarea id="sysPrompt" rows="4" placeholder="Leave blank to use active Persona Preset prompt..."></textarea>
+      </details>
+    </aside>
+
+    <!-- Center: Vobiz Hotline Controls & Live Call Transcript -->
+    <section class="panel stage">
+      <div id="keyBanner" class="key-banner" hidden>
+        <span><strong>BYO-Key Mode:</strong> Add your Gemini key (and optional ElevenLabs / Deepgram / Cartesia keys) in API keys for outbound calls.</span>
+        <button id="bannerKeysBtn" type="button" class="btn btn-primary">Open API keys</button>
+      </div>
+
+      <div class="hotline-banner">
+        <div class="hotline-meta">
+          <span id="telBadge" class="pill pill-muted">checking...</span>
+          <span>India DID: <code id="telNumber">+918064264631</code></span>
+          <span>Demo PIN: <code id="telPin">1234</code></span>
+          <span id="inboundBadge" class="pill pill-muted">inbound: default</span>
+        </div>
+        <div class="hotline-inbound-actions">
+          <button id="applyInboundBtn" type="button" class="btn mini" title="Apply current left-panel pipeline settings to direct inbound calls on +918064264631">Apply to Inbound</button>
+          <button id="resetInboundBtn" type="button" class="btn mini" hidden>Reset Inbound</button>
+        </div>
+      </div>
+
+      <div class="dial-bar">
+        <input id="callTo" type="tel" autocomplete="tel" placeholder="+919XXXXXXXXX" aria-label="Phone number in E.164 format" />
+        <button id="callNowBtn" type="button" class="btn btn-primary">Call me now</button>
+        <button id="refreshLogBtn" type="button" class="btn btn-ghost">Refresh log</button>
+        <button id="stopPollBtn" type="button" class="btn btn-ghost" hidden>Pause poll</button>
+      </div>
+
+      <div class="call-status-row">
+        <span id="callStatus" class="hint">Pick Engine + Persona on the left, enter a +91 E.164 number, and click Call me now.</span>
+        <span id="pinBadge" class="ops-tag">No active call</span>
+      </div>
+
+      <div id="callTranscript" class="transcript">
+        <div class="t-meta">Switch between <b>Stream (Gemini Live)</b> and <b>Gather (Cascaded)</b> per call to benchmark real phone TTFA latency, Hindi/English speech quality, and PIN-gated tool calls.</div>
+      </div>
+    </section>
+
+    <!-- Right: Performance Analysis & Call State -->
+    <aside class="panel latency">
+      <h2>Phone Performance Analysis</h2>
+      <canvas id="pie" width="220" height="220"></canvas>
+      <div class="lat-total"><span id="latTotal">0</span><small id="latSub">ms TTFA (latest turn)</small></div>
+      <div id="pieLegend" class="pie-legend"></div>
+
+      <h3>Engine A/B Comparison</h3>
+      <table class="cmp">
+        <thead><tr><th>Engine</th><th>p50 TTFA</th></tr></thead>
+        <tbody>
+          <tr><td>Stream (Gemini Live)</td><td id="ttfaStreamMode">-</td></tr>
+          <tr><td>Gather (Cascaded)</td><td id="ttfaGatherMode">-</td></tr>
+        </tbody>
+      </table>
+
+      <h3>Call Economics &amp; Telemetry</h3>
+      <div id="econCard" class="econ-card"><em>place a call to capture metrics</em></div>
+
+      <div class="perf-actions">
+        <button id="downloadTraceBtn" type="button" class="btn" disabled>Download JSON Call Trace</button>
+      </div>
+
+      <h3>Cart &amp; CRM / Support (Call Session)</h3>
+      <div id="hotlineCart" class="cart-view"><em>empty</em></div>
+      <div id="hotlineOps" class="ops-view" style="margin-top:6px"><em>no leads/tickets</em></div>
+    </aside>
+  </main>
+
+  <dialog id="settings" class="settings">
+    <form method="dialog">
+      <h2>API keys</h2>
+      <p class="hint">Stored in this browser's localStorage (shared across Playground pages), sent per request.</p>
+      <label class="field"><span>OpenAI</span><input id="k_openai" type="password" placeholder="sk-..." /></label>
+      <label class="field"><span>Gemini</span><input id="k_gemini" type="password" placeholder="AIza..." /></label>
+      <label class="field"><span>ElevenLabs</span><input id="k_elevenlabs" type="password" placeholder="sk_... (optional; Gather TTS)" /></label>
+      <label class="field"><span>Deepgram (optional)</span><input id="k_deepgram" type="password" placeholder="dg-... (aura-2 Gather TTS)" /></label>
+      <label class="field"><span>Cartesia (optional)</span><input id="k_cartesia" type="password" placeholder="sk_car_... (sonic-3 Gather TTS)" /></label>
+      <label class="field"><span>Vobiz Auth ID (optional)</span><input id="k_vobiz_auth_id" type="password" placeholder="MA..." /></label>
+      <label class="field"><span>Vobiz Auth Token (optional)</span><input id="k_vobiz_auth_token" type="password" placeholder="Vobiz auth token" /></label>
+      <label class="field"><span>Vobiz Caller ID (optional)</span><input id="k_vobiz_from" type="tel" placeholder="+918064264631" /></label>
+      <label class="field"><span>Backend URL</span><input id="apiBase" type="text" /></label>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn btn-ghost">Close</button>
+        <button value="save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="hotline.js"></script>
+</body>
+</html>

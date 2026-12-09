@@ -1,0 +1,640 @@
+const LS_BASE = "jd_pg_base", LS_KEYS = "jd_pg_keys", LS_PHONE = "jd_hotline_to";
+const DEFAULT_BASE = window.JD_RUNTIME?.DEFAULT_API_BASE ||
+  (location.hostname === "localhost" || location.hostname === "127.0.0.1"
+    ? "http://localhost:8100"
+    : "https://justdial-voice-api-production.up.railway.app");
+let BASE = localStorage.getItem(LS_BASE) || DEFAULT_BASE;
+const $ = (id) => document.getElementById(id);
+
+const CFG_KEY = "jd_agent_config";
+const INR_PER_USD = 85.0;
+const RAGLESS_BASELINE_TOKENS = 14622;
+const MODEL_PRICING_USD_PER_M = {
+  "gemini-flash": { in: 0.10, out: 0.40 },
+  "gemini-pro": { in: 1.25, out: 10.00 },
+  "openai-lite": { in: 0.15, out: 0.60 },
+  "openai-heavy": { in: 2.50, out: 10.00 },
+};
+
+const LIVE_VOICES = ["Aoede", "Puck", "Charon", "Kore", "Fenrir"];
+const MSME_TOOLS = [
+  "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
+  "sort_products", "top_k_expensive", "remove_item", "checkout_item",
+  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+];
+const PRESETS = {
+  msme: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: MSME_TOOLS,
+    asr_language: "en",
+    tts: "elevenlabs",
+    voice: "Sarah",
+    prompt: "",
+  },
+  support: {
+    knowledge: "rag",
+    top_k: 5,
+    tools_enabled: true,
+    enabled_tools: ["create_support_ticket"],
+    asr_language: "en",
+    tts: "elevenlabs",
+    voice: "Sarah",
+    prompt: "",
+  },
+  genie: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    asr_language: "en",
+    tts: "elevenlabs",
+    voice: "Sarah",
+    prompt: "",
+  },
+  hinglish: {
+    knowledge: "rag",
+    top_k: 4,
+    tools_enabled: true,
+    enabled_tools: [
+      "lookup_verified_quotes", "qualify_and_log_lead",
+      "product_info", "savings_annual_vs_monthly",
+    ],
+    asr_language: "hi",
+    tts: "elevenlabs",
+    voice: "Monika (Indian)",
+    prompt: "",
+  },
+};
+
+const GATHER_PIE = {
+  rag_ms: ["RAG", "#3fb950"],
+  llm_ms: ["LLM", "#a371f7"],
+  tool_ms: ["Tools", "#d29922"],
+  tts_ms: ["TTS", "#ff7b72"],
+};
+const STREAM_PIE = {
+  ws_ms: ["Gemini S2S", "#58a6ff"],
+  tool_ms: ["Tools", "#d29922"],
+};
+
+const state = {
+  engine: "stream",
+  preset: "msme",
+  knowledge: "rag",
+  respLen: "low",
+  keys: loadKeys(),
+  keysEnv: {},
+  voices: {},
+  activeCallSid: "",
+  pollTimer: null,
+  lastTrace: null,
+  streamTtfa: [],
+  gatherTtfa: [],
+};
+
+function loadKeys() {
+  try { return JSON.parse(localStorage.getItem(LS_KEYS) || "{}"); } catch { return {}; }
+}
+function loadSavedCfg() {
+  try { return JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch { return {}; }
+}
+function escHtml(s) {
+  return String(s ?? "").replace(/[<>&"']/g, (m) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" }[m]));
+}
+
+function authHeaders(extra) {
+  const h = { ...(extra || {}) };
+  if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
+  if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
+  if (state.keys.elevenlabs) h["X-ElevenLabs-Key"] = state.keys.elevenlabs;
+  if (state.keys.deepgram) h["X-Deepgram-Key"] = state.keys.deepgram;
+  if (state.keys.cartesia) h["X-Cartesia-Key"] = state.keys.cartesia;
+  if (state.keys.vobiz_auth_id) h["X-Vobiz-Auth-Id"] = state.keys.vobiz_auth_id;
+  if (state.keys.vobiz_auth_token) h["X-Vobiz-Auth-Token"] = state.keys.vobiz_auth_token;
+  if (state.keys.vobiz_from) h["X-Vobiz-From"] = state.keys.vobiz_from;
+  return h;
+}
+
+function setStatusPill(text, ok = false) {
+  $("status").textContent = text;
+  $("status").className = "pill " + (ok ? "pill-ok" : "pill-muted");
+}
+
+function segValue(id, dflt) {
+  return document.querySelector(`#${id} .active`)?.dataset.v || dflt;
+}
+
+function enabledToolNames() {
+  const boxes = [...document.querySelectorAll("#toolList input")];
+  if (!boxes.length) return null;
+  const checked = boxes.filter((c) => c.checked).map((c) => c.value);
+  return checked.length === boxes.length ? null : checked;
+}
+
+function setToolCheckboxes(names) {
+  const boxes = [...document.querySelectorAll("#toolList input")];
+  if (!boxes.length) return;
+  const wantAll = names == null;
+  const set = wantAll ? null : new Set(names);
+  for (const b of boxes) b.checked = wantAll || set.has(b.value);
+}
+
+function currentPayload(withNumber = false) {
+  const toolsOn = $("toolsEnabled").checked;
+  const payload = {
+    engine: state.engine,
+    preset: state.preset,
+    knowledge: state.knowledge,
+    model_key: $("model").value || "gemini-flash",
+    voice: state.engine === "gather" ? ($("voice").value || "Sarah") : "Sarah",
+    live_voice: state.engine === "stream" ? ($("voice").value || "Aoede") : "Aoede",
+    tts_provider: $("tts").value || "elevenlabs",
+    asr_language: $("asrLang").value || "en",
+    tools_enabled: toolsOn,
+    enabled_tools: toolsOn ? enabledToolNames() : [],
+    system_prompt: $("sysPrompt").value.trim() || null,
+    top_k: Number($("topk").value || 4),
+    response_length: state.respLen,
+    temperature: Number($("temp").value || 3) / 10,
+  };
+  if (withNumber) {
+    payload.to_number = ($("callTo").value || "").trim();
+  }
+  return payload;
+}
+
+function setEngine(eng) {
+  state.engine = eng === "gather" ? "gather" : "stream";
+  const isGather = state.engine === "gather";
+  document.querySelectorAll("#engine button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.engine)
+  );
+  document.querySelectorAll(".gather-only").forEach((el) => {
+    el.classList.toggle("is-disabled", !isGather);
+    el.querySelectorAll("select, input, button").forEach((c) => { c.disabled = !isGather; });
+  });
+  $("engineHint").textContent = isGather
+    ? "Gather: Vobiz carrier ASR -> RAG -> LLM -> ElevenLabs/Deepgram/Cartesia MP3 <Play>."
+    : "Stream: Vobiz 16kHz PCM -> Gemini Live -> 24kHz audio with clearAudio barge-in.";
+  syncVoices();
+}
+
+function applyPreset(key) {
+  const p = PRESETS[key] || PRESETS.msme;
+  state.preset = PRESETS[key] ? key : "msme";
+  document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.preset === state.preset)
+  );
+  state.knowledge = p.knowledge;
+  document.querySelectorAll("#knowledge button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.knowledge)
+  );
+  $("topk").value = p.top_k;
+  $("topkVal").textContent = String(p.top_k);
+  $("toolsEnabled").checked = p.tools_enabled;
+  setToolCheckboxes(p.enabled_tools);
+  $("asrLang").value = p.asr_language;
+  if ($("tts").options.length && [...$("tts").options].some((o) => o.value === p.tts)) {
+    $("tts").value = p.tts;
+  }
+  if (state.engine === "gather") syncVoices(p.voice);
+}
+
+function syncVoices(preferred) {
+  if (state.engine === "stream") {
+    $("voice").innerHTML = LIVE_VOICES.map((v) => `<option value="${v}">${v}</option>`).join("");
+    const want = preferred && LIVE_VOICES.includes(preferred) ? preferred : "Aoede";
+    $("voice").value = want;
+    return;
+  }
+  const list = state.voices[$("tts").value] || ["Sarah"];
+  $("voice").innerHTML = list.map((v) => `<option value="${escHtml(v)}">${escHtml(v)}</option>`).join("");
+  const want = preferred || ($("tts").value === "elevenlabs" ? "Sarah" : list[0]);
+  if (want && list.includes(want)) $("voice").value = want;
+}
+
+// ---- Performance rendering ----
+function renderPie(lat, isStream = true) {
+  const spec = isStream ? STREAM_PIE : GATHER_PIE;
+  const ctx = $("pie").getContext("2d");
+  const W = $("pie").width, cx = W / 2, cy = W / 2, r = W / 2 - 6;
+  ctx.clearRect(0, 0, W, W);
+  const entries = Object.keys(spec).map((k) => [k, Number(lat?.[k] || 0)]);
+  const total = entries.reduce((s, [, v]) => s + v, 0);
+  if (total <= 0) {
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fillStyle = "#2a3340"; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = "#161b22"; ctx.fill();
+    $("latTotal").textContent = "0";
+    $("pieLegend").innerHTML = Object.entries(spec).map(([, [label, color]]) =>
+      `<div class="pl"><span class="dot" style="background:${color}"></span><span>${label}</span><span>0ms (0%)</span></div>`
+    ).join("");
+    return;
+  }
+  let a = -Math.PI / 2;
+  for (const [k, v] of entries) {
+    if (v <= 0) continue;
+    const slice = (v / total) * Math.PI * 2;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, a, a + slice);
+    ctx.closePath(); ctx.fillStyle = spec[k][1]; ctx.fill();
+    a += slice;
+  }
+  ctx.beginPath(); ctx.arc(cx, cy, r * 0.55, 0, Math.PI * 2); ctx.fillStyle = "#161b22"; ctx.fill();
+  $("latTotal").textContent = String(Math.round(lat?.ttfa_ms || total));
+  $("latSub").textContent = isStream ? "ms TTFA (Stream S2S)" : "ms TTFA (Gather Cascaded)";
+  $("pieLegend").innerHTML = entries.map(([k, v]) =>
+    `<div class="pl"><span class="dot" style="background:${spec[k][1]}"></span><span>${spec[k][0]}</span><span>${Math.round(v)}ms (${Math.round((v / total) * 100)}%)</span></div>`
+  ).join("");
+}
+
+function percentile(arr, pct) {
+  if (!arr.length) return 0;
+  const s = [...arr].sort((a, b) => a - b);
+  return Math.round(s[Math.min(s.length - 1, Math.max(0, Math.ceil(pct * s.length) - 1))]);
+}
+
+function formatInr(v) {
+  return "₹" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
+}
+
+function renderEconomics(summary, turns, cfg) {
+  const box = $("econCard");
+  if (!turns.length && !summary?.dial_ms) {
+    box.innerHTML = "<em>place a call to capture metrics</em>";
+    return;
+  }
+  const dialStr = summary?.dial_ms != null ? `${Math.round(summary.dial_ms)} ms` : "-";
+  const p50 = summary?.p50_ttfa_ms ? `${Math.round(summary.p50_ttfa_ms)} ms` : "-";
+  const p95 = summary?.p95_ttfa_ms ? `${Math.round(summary.p95_ttfa_ms)} ms` : "-";
+  const avgTok = Number(summary?.avg_prompt_tokens || 0);
+  const cost1k = Number(summary?.avg_cost_inr_per_1k || 0);
+  const modelKey = cfg?.model_key || "gemini-flash";
+
+  let costRow = `<div class="econ-row"><span>Engine / Model</span><b>${escHtml(cfg?.engine || state.engine)} · ${escHtml(modelKey)}</b></div>`;
+  if (avgTok > 0) {
+    costRow += `<div class="econ-row"><span>Avg Prompt Tokens</span><b>${Math.round(avgTok).toLocaleString("en-IN")}</b></div>`;
+    costRow += `<div class="econ-row"><span>Est. Cost / 1k turns</span><b>${formatInr(cost1k)}</b></div>`;
+    if (avgTok < RAGLESS_BASELINE_TOKENS && (cfg?.knowledge || state.knowledge) === "rag") {
+      const r = MODEL_PRICING_USD_PER_M[modelKey] || MODEL_PRICING_USD_PER_M["gemini-flash"];
+      const baseCost = ((RAGLESS_BASELINE_TOKENS * r.in) / 1_000_000) * 1000 * INR_PER_USD;
+      const tokSave = Math.round((1 - avgTok / RAGLESS_BASELINE_TOKENS) * 100);
+      const rsSave = baseCost > 0 ? Math.max(0, Math.round((1 - cost1k / baseCost) * 100)) : tokSave;
+      costRow += `<div class="econ-row"><span>vs. RAG-less (~14.6k)</span><b class="econ-save">-${tokSave}% tok · -${rsSave}% ₹</b></div>`;
+    }
+  }
+  box.innerHTML =
+    `<div class="econ-row"><span>Turns · Tools Fired</span><b>${summary?.turn_count || turns.length} · ${summary?.total_tools || 0}</b></div>` +
+    `<div class="econ-row"><span>Vobiz Dial Setup</span><b>${dialStr}</b></div>` +
+    `<div class="econ-row"><span>TTFA p50 / p95</span><b>${p50} / ${p95}</b></div>` +
+    costRow +
+    `<div class="econ-note">Est. LLM API cost @ ₹85/USD · Carrier telecom billed by Vobiz</div>`;
+}
+
+function renderCartAndOps(d) {
+  const cBox = $("hotlineCart"), oBox = $("hotlineOps");
+  const cart = d.cart || { items: [], monthly_total: 0 };
+  if (!cart.items.length) {
+    cBox.innerHTML = "<em>empty</em>";
+  } else {
+    cBox.innerHTML = cart.items.map((i) =>
+      `<div class="cline"><span>${escHtml(i.product_name)} · ${escHtml(i.tier)} ×${i.seats}</span><span>₹${(i.price_monthly * i.seats).toLocaleString("en-IN")}/mo</span></div>`
+    ).join("") + `<div class="ctotal"><span>Monthly</span><span>₹${Number(cart.monthly_total || 0).toLocaleString("en-IN")}/mo</span></div>`;
+  }
+  const ops = d.ops || { leads: [], tickets: [] };
+  if (!ops.leads.length && !ops.tickets.length) {
+    oBox.innerHTML = "<em>no leads/tickets</em>";
+  } else {
+    const lHtml = ops.leads.map((l) => {
+      const cls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
+      const budget = l.budget_inr != null ? ` · ₹${Number(l.budget_inr).toLocaleString("en-IN")}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(l.lead_id)}</span><span class="${cls}">${escHtml(l.intent_score)} intent</span></div>` +
+        `<div class="ops-sub">${escHtml(l.caller_name)} · ${escHtml(l.category)} (${escHtml(l.city_pincode)})${budget}</div></div>`;
+    });
+    const tHtml = ops.tickets.map((t) => {
+      const kyc = t.kyc_doc_type ? ` · ${escHtml(t.kyc_doc_type)}` : "";
+      return `<div class="ops-item"><div class="ops-head"><span class="ops-id">${escHtml(t.ticket_id)}</span><span class="ops-tag">${escHtml(t.issue_type)}</span></div>` +
+        `<div class="ops-sub">${escHtml(t.business_name)}${kyc} — ${escHtml(t.summary)}</div></div>`;
+    });
+    oBox.innerHTML = [...lHtml, ...tHtml].join("");
+  }
+}
+
+function formatTurnLatency(t) {
+  const l = t.latency || {};
+  const eng = t.engine || (l.ws_ms != null ? "stream" : "gather");
+  const tools = (t.tools && t.tools.length) ? ` · tools: ${t.tools.join(", ")}` : "";
+  if (eng === "stream") {
+    const ttfa = Math.round(l.ttfa_ms || 0);
+    return `[stream] TTFA ${ttfa}ms = S2S ${Math.round(l.ws_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms · ${l.audio_chunks || 0} chunks${tools}`;
+  }
+  return `[gather] TTFA ${Math.round(l.ttfa_ms || l.total_ms || 0)}ms = RAG ${Math.round(l.rag_ms || 0)}ms + LLM ${Math.round(l.llm_ms || 0)}ms + Tools ${Math.round(l.tool_ms || 0)}ms + TTS ${Math.round(l.tts_ms || 0)}ms${tools}`;
+}
+
+function renderCallLog(d) {
+  state.lastTrace = d;
+  $("downloadTraceBtn").disabled = !d || !d.call_sid;
+  const turns = d.turns || [];
+  $("pinBadge").textContent = d.verified ? "PIN Verified" : "Read-only (PIN unverified)";
+  $("pinBadge").className = d.verified ? "ops-tag ops-tag-high" : "ops-tag";
+
+  const box = $("callTranscript");
+  if (!turns.length) {
+    box.innerHTML = '<div class="t-meta">Call initiated — waiting for caller speech...</div>';
+  } else {
+    box.innerHTML = "";
+    for (const t of turns) {
+      if (t.speech) {
+        const u = document.createElement("div");
+        u.className = "t-msg t-user";
+        u.textContent = t.speech;
+        box.append(u);
+      }
+      const a = document.createElement("div");
+      a.className = "t-msg t-assistant";
+      const replyDiv = document.createElement("div");
+      replyDiv.textContent = t.reply || (t.error ? `Error: ${t.error}` : "(audio reply)");
+      const latDiv = document.createElement("div");
+      latDiv.className = "turn-lat";
+      latDiv.textContent = formatTurnLatency(t);
+      a.append(replyDiv, latDiv);
+      box.append(a);
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // Update Pie + A/B Comparison
+  const lastTimed = [...turns].reverse().find((t) => t.latency && (t.latency.ttfa_ms || t.latency.total_ms));
+  if (lastTimed) {
+    const isStream = (lastTimed.engine || state.engine) === "stream";
+    renderPie(lastTimed.latency, isStream);
+  }
+  const sVals = turns.filter((t) => t.engine === "stream" && t.latency?.ttfa_ms).map((t) => t.latency.ttfa_ms);
+  const gVals = turns.filter((t) => t.engine === "gather" && t.latency?.ttfa_ms).map((t) => t.latency.ttfa_ms);
+  if (sVals.length) state.streamTtfa = sVals;
+  if (gVals.length) state.gatherTtfa = gVals;
+  if (state.streamTtfa.length) $("ttfaStreamMode").textContent = `${percentile(state.streamTtfa, 0.5)}ms`;
+  if (state.gatherTtfa.length) $("ttfaGatherMode").textContent = `${percentile(state.gatherTtfa, 0.5)}ms`;
+
+  renderEconomics(d.summary, turns, d.config);
+  renderCartAndOps(d);
+}
+
+// ---- Polling & API calls ----
+function stopPoll() {
+  if (state.pollTimer) {
+    clearInterval(state.pollTimer);
+    state.pollTimer = null;
+  }
+  $("stopPollBtn").hidden = true;
+}
+
+async function fetchCallLogOnce() {
+  if (!state.activeCallSid) return;
+  try {
+    const r = await fetch(BASE + "/telephony/call_log?call_sid=" + encodeURIComponent(state.activeCallSid));
+    const d = await r.json();
+    renderCallLog(d);
+  } catch {}
+}
+
+function startPoll(callSid) {
+  stopPoll();
+  state.activeCallSid = callSid;
+  $("stopPollBtn").hidden = false;
+  let polls = 0;
+  fetchCallLogOnce();
+  state.pollTimer = setInterval(() => {
+    polls += 1;
+    fetchCallLogOnce();
+    if (polls >= 60) stopPoll();
+  }, 1800);
+}
+
+async function triggerCallNow() {
+  const payload = currentPayload(true);
+  if (!payload.to_number) {
+    $("callStatus").textContent = "Enter target phone number in E.164 format (e.g. +919876543210).";
+    return;
+  }
+  localStorage.setItem(LS_PHONE, payload.to_number);
+  $("callNowBtn").disabled = true;
+  setStatusPill("dialing...", true);
+  $("callStatus").textContent = `Dialing ${payload.to_number} via Vobiz (${payload.engine})...`;
+  try {
+    const r = await fetch(BASE + "/telephony/call", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (!r.ok || d.error) {
+      $("callStatus").textContent = d.error || `Call failed (${r.status})`;
+      setStatusPill("error", false);
+      return;
+    }
+    setStatusPill(`live · ${d.mode}`, true);
+    $("callStatus").textContent = `Call ${d.status} (${d.call_sid}) -> ${d.to} [${d.mode} · dial ${Math.round(d.dial_ms || 0)}ms]`;
+    if (d.call_sid) startPoll(d.call_sid);
+  } catch (e) {
+    $("callStatus").textContent = "Call request failed: " + e.message;
+    setStatusPill("error", false);
+  } finally {
+    $("callNowBtn").disabled = false;
+  }
+}
+
+async function applyInboundProfile() {
+  const payload = currentPayload(false);
+  try {
+    const r = await fetch(BASE + "/telephony/inbound_config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    if (r.ok && d.active) {
+      $("callStatus").textContent = `Direct inbound calls to ${$("telNumber").textContent} now use ${payload.engine} · ${payload.preset}.`;
+      refreshTelephonyStatus();
+    }
+  } catch (e) {
+    $("callStatus").textContent = "Failed to set inbound config: " + e.message;
+  }
+}
+
+async function resetInboundProfile() {
+  try {
+    await fetch(BASE + "/telephony/inbound_config", { method: "DELETE" });
+    $("callStatus").textContent = "Inbound calls reset to server default.";
+    refreshTelephonyStatus();
+  } catch {}
+}
+
+function downloadTrace() {
+  if (!state.lastTrace) return;
+  const blob = new Blob([JSON.stringify(state.lastTrace, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `vobiz-call-${state.lastTrace.call_sid || "trace"}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ---- Bootstrap loaders ----
+function updateKeyBanner(keysEnv) {
+  if (keysEnv !== undefined) state.keysEnv = keysEnv;
+  const hasServer = !!(state.keysEnv.gemini || state.keysEnv.openai);
+  const hasClient = !!(state.keys.gemini || state.keys.openai);
+  $("keyBanner").hidden = hasServer || hasClient;
+}
+
+async function refreshHealth() {
+  try {
+    const d = await (await fetch(BASE + "/health")).json();
+    updateKeyBanner(d.keys_env || {});
+  } catch {}
+}
+
+async function refreshTelephonyStatus() {
+  try {
+    const d = await (await fetch(BASE + "/telephony/status", { headers: authHeaders() })).json();
+    $("telBadge").textContent = d.configured ? `Ready (Vobiz · ${d.mode})` : "Not configured";
+    $("telBadge").className = "pill " + (d.configured ? "pill-ok" : "pill-muted");
+    if (d.phone_number || d.phone_number_masked) $("telNumber").textContent = d.phone_number || d.phone_number_masked;
+    if (d.demo_pin) $("telPin").textContent = d.demo_pin;
+    if (d.inbound_profile) {
+      $("inboundBadge").textContent = `inbound: ${d.inbound_profile.engine} · ${d.inbound_profile.preset}`;
+      $("inboundBadge").className = "pill pill-ok";
+      $("resetInboundBtn").hidden = false;
+    } else {
+      $("inboundBadge").textContent = `inbound: ${d.default_mode || d.mode} default`;
+      $("inboundBadge").className = "pill pill-muted";
+      $("resetInboundBtn").hidden = true;
+    }
+  } catch {
+    $("telBadge").textContent = "Unavailable";
+    $("telBadge").className = "pill pill-muted";
+  }
+}
+
+async function loadModels() {
+  try {
+    const d = await (await fetch(BASE + "/models", { headers: authHeaders() })).json();
+    $("model").innerHTML = (d.models || []).map((m) => `<option value="${m.key}">${m.label}${m.available ? "" : " (no key)"}</option>`).join("");
+    const want = loadSavedCfg().model_key || "gemini-flash";
+    if ([...$("model").options].some((o) => o.value === want)) $("model").value = want;
+  } catch {}
+}
+
+async function loadVoices() {
+  try {
+    const d = await (await fetch(BASE + "/voices", { headers: authHeaders() })).json();
+    state.voices = d.tts || {};
+    $("tts").innerHTML = Object.keys(state.voices).map((p) => `<option value="${p}">${p}</option>`).join("");
+    const saved = loadSavedCfg();
+    const wantTts = saved.tts && state.voices[saved.tts] ? saved.tts : "elevenlabs";
+    if (state.voices[wantTts]) $("tts").value = wantTts;
+    syncVoices(state.engine === "stream" ? (saved.live_voice || "Aoede") : saved.voice);
+  } catch {}
+}
+
+async function loadTools() {
+  try {
+    const d = await (await fetch(BASE + "/tools")).json();
+    $("toolList").innerHTML = "";
+    for (const t of d.tools || []) {
+      const lab = document.createElement("label");
+      lab.innerHTML = `<input type="checkbox" value="${escHtml(t.name)}" checked /><span><span class="tname">${escHtml(t.name)}</span> - ${escHtml(t.description)}</span>`;
+      $("toolList").append(lab);
+    }
+    setToolCheckboxes(PRESETS[state.preset].enabled_tools);
+  } catch {}
+}
+
+function initSettings() {
+  const dlg = $("settings");
+  $("settingsBtn").addEventListener("click", () => {
+    $("k_openai").value = state.keys.openai || "";
+    $("k_gemini").value = state.keys.gemini || "";
+    $("k_elevenlabs").value = state.keys.elevenlabs || "";
+    $("k_deepgram").value = state.keys.deepgram || "";
+    $("k_cartesia").value = state.keys.cartesia || "";
+    $("k_vobiz_auth_id").value = state.keys.vobiz_auth_id || "";
+    $("k_vobiz_auth_token").value = state.keys.vobiz_auth_token || "";
+    $("k_vobiz_from").value = state.keys.vobiz_from || "";
+    $("apiBase").value = BASE;
+    dlg.showModal();
+  });
+  dlg.addEventListener("close", () => {
+    if (dlg.returnValue !== "save") return;
+    state.keys = {
+      ...state.keys,
+      openai: $("k_openai").value.trim(),
+      gemini: $("k_gemini").value.trim(),
+      elevenlabs: $("k_elevenlabs").value.trim(),
+      deepgram: $("k_deepgram").value.trim(),
+      cartesia: $("k_cartesia").value.trim(),
+      vobiz_auth_id: $("k_vobiz_auth_id").value.trim(),
+      vobiz_auth_token: $("k_vobiz_auth_token").value.trim(),
+      vobiz_from: $("k_vobiz_from").value.trim(),
+    };
+    localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
+    if ($("apiBase").value.trim()) {
+      BASE = $("apiBase").value.trim().replace(/\/+$/, "");
+      localStorage.setItem(LS_BASE, BASE);
+    }
+    refreshHealth(); refreshTelephonyStatus(); loadModels(); loadVoices();
+  });
+}
+
+function init() {
+  const lastTo = localStorage.getItem(LS_PHONE);
+  if (lastTo) $("callTo").value = lastTo;
+
+  document.querySelectorAll("#engine button").forEach((b) =>
+    b.addEventListener("click", () => setEngine(b.dataset.v))
+  );
+  document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
+    b.addEventListener("click", () => applyPreset(b.dataset.preset))
+  );
+  document.querySelectorAll("#knowledge button").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#knowledge button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.knowledge = b.dataset.v;
+    })
+  );
+  document.querySelectorAll("#respLen button").forEach((b) =>
+    b.addEventListener("click", () => {
+      document.querySelectorAll("#respLen button").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      state.respLen = b.dataset.v;
+    })
+  );
+  $("topk").addEventListener("input", (e) => { $("topkVal").textContent = e.target.value; });
+  $("temp").addEventListener("input", (e) => { $("tempVal").textContent = (Number(e.target.value) / 10).toFixed(1); });
+  $("tts").addEventListener("change", () => syncVoices());
+  $("toolsAll").addEventListener("click", () => setToolCheckboxes(null));
+  $("toolsNone").addEventListener("click", () => setToolCheckboxes([]));
+
+  $("callNowBtn").addEventListener("click", triggerCallNow);
+  $("refreshLogBtn").addEventListener("click", fetchCallLogOnce);
+  $("stopPollBtn").addEventListener("click", stopPoll);
+  $("applyInboundBtn").addEventListener("click", applyInboundProfile);
+  $("resetInboundBtn").addEventListener("click", resetInboundProfile);
+  $("downloadTraceBtn").addEventListener("click", downloadTrace);
+  $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
+
+  initSettings();
+  setEngine("stream");
+  renderPie({}, true);
+
+  Promise.all([refreshHealth(), refreshTelephonyStatus(), loadModels(), loadVoices(), loadTools()]).then(() => {
+    const saved = loadSavedCfg();
+    const pKey = saved.preset_id && PRESETS[saved.preset_id] ? saved.preset_id : "msme";
+    applyPreset(pKey);
+  });
+}
+
+init();

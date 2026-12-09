@@ -176,10 +176,14 @@ class VobizStreamTests(unittest.TestCase):
         self.assertEqual(len(clear_events), 1)
         self.assertEqual(clear_events[0]["streamId"], "STR-99")
 
-        # Verify call_log mirrored transcripts, tools, verified state, and cart
+        # Verify call_log mirrored transcripts, tools, verified state, cart, and latency telemetry
         self.assertTrue(log_data.get("verified"))
         self.assertEqual(log_data["cart"]["count"], 1)
         self.assertGreaterEqual(len(log_data["turns"]), 1)
+        self.assertEqual(log_data["turns"][0]["engine"], "stream")
+        self.assertEqual(log_data["turns"][0]["latency"]["audio_chunks"], 3)
+        self.assertIn("tool_ms", log_data["turns"][0]["latency"])
+        self.assertGreaterEqual(log_data["summary"]["turn_count"], 1)
         self.assertEqual(log_data["turns"][0]["speech"], "Add JD Sixer Pack Growth PIN 1234")
         self.assertIn("Added JD Sixer Pack Growth", log_data["turns"][0]["reply"])
 

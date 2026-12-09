@@ -299,6 +299,104 @@ class TelephonyTests(unittest.TestCase):
         self.assertIsNotNone(speak)
         self.assertIn("quick snag", speak.text or "")
 
+    def test_per_call_engine_switch_and_inbound_profile(self) -> None:
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        token = "tok_engine_switch"
+        vobiz_bridge._put_ctx(token, {"engine": "gather", "preset": "support", "gemini_key": "gm-test"})
+        try:
+            with patch.dict("os.environ", {"VOBIZ_MODE": "stream"}), TestClient(app) as client:
+                with patch.object(vobiz_bridge.tts_service, "synthesize", side_effect=RuntimeError("skip")):
+                    r = client.post(f"/telephony/answer?call_token={token}", headers=headers)
+                    self.assertEqual(r.status_code, 200)
+                    self.assertIsNotNone(ET.fromstring(r.text).find("Gather"))
+
+                    r_set = client.post(
+                        "/telephony/inbound_config",
+                        json={"engine": "gather", "preset": "hinglish", "asr_language": "hi"},
+                    )
+                    self.assertEqual(r_set.status_code, 200)
+                    self.assertTrue(r_set.json()["active"])
+
+                    st = client.get("/telephony/status").json()
+                    self.assertEqual(st["mode"], "gather")
+                    self.assertEqual(st["inbound_profile"]["preset"], "hinglish")
+
+                    r_in = client.post("/telephony/answer", headers=headers)
+                    gather_el = ET.fromstring(r_in.text).find("Gather")
+                    self.assertIsNotNone(gather_el)
+                    self.assertEqual(gather_el.attrib.get("language"), "hi-IN")
+
+                    client.delete("/telephony/inbound_config")
+                    r_def = client.post("/telephony/answer", headers=headers)
+                    self.assertIsNotNone(ET.fromstring(r_def.text).find("Stream"))
+        finally:
+            vobiz_bridge._set_inbound_profile({})
+
+    def test_gather_call_log_telemetry_summary_and_tools_override(self) -> None:
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        token = "tok_telemetry_test"
+        vobiz_bridge._put_ctx(token, {
+            "engine": "gather",
+            "preset": "msme",
+            "knowledge": "rag",
+            "model_key": "gemini-flash",
+            "tts_provider": "elevenlabs",
+            "tools_enabled": False,
+            "system_prompt": "Be super brief.",
+            "top_k": 2,
+            "gemini_key": "gm-test",
+            "elevenlabs_key": "el-test",
+        })
+        captured_reqs = []
+
+        async def fake_batch(req):
+            captured_reqs.append(req)
+            return {
+                "text": "JD Verified costs twelve thousand rupees per year.",
+                "meta": {"prompt_tokens": 680, "tool_calls": []},
+                "latency": {"rag_ms": 14.0, "llm_total_ms": 420.0, "tool_ms": 0.0},
+            }
+
+        with TestClient(app) as client:
+            with patch.object(vobiz_bridge, "run_batch", side_effect=fake_batch), \
+                 patch.object(
+                     vobiz_bridge.tts_service,
+                     "synthesize",
+                     return_value={"audio": b"ID3-mp3", "media_type": "audio/mpeg", "tts_ms": 310.0},
+                 ):
+                r = client.post(
+                    f"/telephony/gather?call_token={token}",
+                    data={"CallUUID": "CA_TELEMETRY_1", "Speech": "Tell me JD Verified price"},
+                    headers=headers,
+                )
+                self.assertEqual(r.status_code, 200)
+                poll_parsed = urlparse(ET.fromstring(r.text).find("Redirect").text or "")
+                poll_path = f"{poll_parsed.path}?{poll_parsed.query}"
+                deadline = time.time() + 2.0
+                while time.time() < deadline:
+                    rp = client.post(poll_path, headers=headers)
+                    if "<Gather" in rp.text:
+                        break
+                    time.sleep(0.02)
+
+            log = client.get("/telephony/call_log?call_sid=CA_TELEMETRY_1").json()
+
+        self.assertFalse(captured_reqs[0].tools_enabled)
+        self.assertIn("Be super brief.", captured_reqs[0].system_prompt)
+        self.assertEqual(captured_reqs[0].top_k, 2)
+        self.assertEqual(len(log["turns"]), 1)
+        t0 = log["turns"][0]
+        self.assertEqual(t0["engine"], "gather")
+        self.assertEqual(t0["latency"]["rag_ms"], 14.0)
+        self.assertEqual(t0["latency"]["llm_ms"], 420.0)
+        self.assertEqual(t0["latency"]["tts_ms"], 310.0)
+        self.assertGreater(t0["latency"]["ttfa_ms"], 700.0)
+        self.assertEqual(t0["meta"]["prompt_tokens"], 680)
+        self.assertGreater(t0["meta"]["cost_inr_per_1k"], 0.0)
+        self.assertEqual(log["summary"]["turn_count"], 1)
+        self.assertEqual(log["summary"]["gather_p50_ttfa_ms"], t0["latency"]["ttfa_ms"])
+        self.assertEqual(log["summary"]["avg_prompt_tokens"], 680.0)
+
 
 if __name__ == "__main__":
     unittest.main()
