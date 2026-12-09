@@ -120,6 +120,7 @@ class ChatBody(BaseModel):
     use_rag: bool = False
     top_k: int = Field(default=4, ge=1, le=20)
     rerank: bool = False
+    skip_summary: bool = False
 
 
 def _to_request(body: ChatBody, keys: dict[str, str]) -> ChatRequest:
@@ -139,6 +140,7 @@ def _to_request(body: ChatBody, keys: dict[str, str]) -> ChatRequest:
         use_rag=body.use_rag,
         top_k=body.top_k,
         rerank=body.rerank,
+        skip_summary=body.skip_summary,
     )
 
 

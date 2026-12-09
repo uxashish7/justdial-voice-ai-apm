@@ -41,6 +41,7 @@ class ChatRequest:
     use_rag: bool = False             # retrieve chunks instead of full context.md
     top_k: int = 4                    # chunks to retrieve
     rerank: bool = False              # rerank retrieved candidates
+    skip_summary: bool = False        # bypass LLM history summarization on latency-sensitive calls
 
     def key_for(self, provider: str) -> str:
         return (self.keys or {}).get(provider, "")
@@ -96,7 +97,7 @@ def _retrieve(req: "ChatRequest", lat: Latency):
 
 async def _ensure_summary(req: ChatRequest, session: H.Session, older, lat: Latency) -> H.Session:
     """Summarize aged-out turns if needed, using the cheap summarizer model."""
-    if not H.needs_summary(session, older):
+    if req.skip_summary or not H.needs_summary(session, older):
         return session
     prov, spec = _provider_for(registry.SUMMARIZER_KEY)
     api_key = req.key_for(spec.provider)

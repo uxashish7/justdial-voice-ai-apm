@@ -67,9 +67,12 @@ TOOLS: tuple[ToolSpec, ...] = (
              _schema({"product": {"type": "string"}}, ["product"]),
              H.product_info, False),
     ToolSpec("qualify_and_log_lead",
-             "Qualify a prospective Justdial merchant or service lead, compute intent score, and log it in the CRM.",
+             "Qualify a prospective Justdial merchant or service lead, compute intent score, and log it in the CRM (requires the caller's real name first).",
              _schema({
-                 "caller_name": {"type": "string", "description": "Caller or business owner name."},
+                 "caller_name": {
+                     "type": "string",
+                     "description": "Caller's actual first/full name. If the caller has not provided their name yet, ask for it BEFORE calling this tool—never pass generic placeholders like 'Caller' or 'ग्राहक'.",
+                 },
                  "category": {"type": "string", "description": "Business or service category requested."},
                  "city_pincode": {"type": "string", "description": "City, locality, or pincode."},
                  "requirement": {"type": "string", "description": "Summary of what the caller needs."},

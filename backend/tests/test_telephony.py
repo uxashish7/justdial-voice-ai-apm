@@ -464,6 +464,89 @@ class TelephonyTests(unittest.TestCase):
                 "cascaded_stream",
             )
 
+    def test_qualify_and_log_lead_rejects_placeholder_names(self) -> None:
+        from app.tools import handlers
+
+        sid = "tel-lead-guard"
+        jd_ops_store.clear_ops(sid)
+        with patch.dict("os.environ", {"PHONE_DEMO_PIN": "4030"}):
+            handlers.verify_caller_pin(sid, "4030")
+            for bad_name in ("Caller", "पुणे ग्राहक", "ग्राहक"):
+                res = tools_registry.dispatch(
+                    "qualify_and_log_lead",
+                    {
+                        "caller_name": bad_name,
+                        "category": "Solar Panels",
+                        "city_pincode": "Pune",
+                        "requirement": "3 kW solar panel",
+                        "urgency": "high",
+                    },
+                    sid,
+                )
+                self.assertEqual(res.get("missing_field"), "caller_name")
+                self.assertIn("Real caller name required", res.get("error", ""))
+                self.assertEqual(jd_ops_store.get_leads(sid), [])
+
+            ok = tools_registry.dispatch(
+                "qualify_and_log_lead",
+                {
+                    "caller_name": "Ashish",
+                    "category": "Solar Panels",
+                    "city_pincode": "Pune",
+                    "requirement": "3 kW solar panel",
+                    "urgency": "high",
+                },
+                sid,
+            )
+            self.assertIn("lead_id", ok)
+            self.assertEqual(len(jd_ops_store.get_leads(sid)), 1)
+        jd_ops_store.clear_ops(sid)
+
+    def test_orchestrator_skip_summary_bypasses_llm(self) -> None:
+        import asyncio
+        from types import SimpleNamespace
+        from app.latency import Latency
+        from app.llm import history, orchestrator
+        from app.llm.providers.base import Message
+
+        session = history.Session(
+            turns=tuple(Message("user", f"m{i}") for i in range(12))
+        )
+        older = list(session.turns[:6])
+        self.assertTrue(history.needs_summary(session, older))
+
+        mock_prov = SimpleNamespace(
+            complete=AsyncMock(return_value=SimpleNamespace(text="Summary text"))
+        )
+        mock_spec = SimpleNamespace(provider="gemini", model_id="gemini-2.5-flash-lite")
+
+        async def _run() -> None:
+            with patch.object(orchestrator, "_provider_for", return_value=(mock_prov, mock_spec)) as pf:
+                req_skip = orchestrator.ChatRequest(
+                    session_id="tel-skip-sum",
+                    message="next turn",
+                    keys={"gemini": "test-key"},
+                    skip_summary=True,
+                )
+                out_skip = await orchestrator._ensure_summary(req_skip, session, older, Latency())
+                self.assertEqual(out_skip, session)
+                pf.assert_not_called()
+                mock_prov.complete.assert_not_called()
+
+                req_noskip = orchestrator.ChatRequest(
+                    session_id="tel-skip-sum",
+                    message="next turn",
+                    keys={"gemini": "test-key"},
+                    skip_summary=False,
+                )
+                out_noskip = await orchestrator._ensure_summary(req_noskip, session, older, Latency())
+                self.assertEqual(out_noskip.summary, "Summary text")
+                pf.assert_called_once()
+                mock_prov.complete.assert_awaited_once()
+
+        asyncio.run(_run())
+        orchestrator.reset_session("tel-skip-sum")
+
 
 if __name__ == "__main__":
     unittest.main()

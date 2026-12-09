@@ -193,6 +193,20 @@ def _quote_range(it: dict) -> str:
     return f"{_money(lo)} – {_money(hi)} {unit}"
 
 
+_PLACEHOLDER_NAMES = frozenset({
+    "", "caller", "customer", "user", "unknown", "na", "n/a",
+    "none", "guest", "test", "ग्राहक", "पुणे ग्राहक",
+})
+
+
+def _is_placeholder_caller_name(name: str | None) -> bool:
+    cleaned = " ".join(str(name or "").strip().split())
+    low = cleaned.lower()
+    if low in _PLACEHOLDER_NAMES:
+        return True
+    return low.endswith(" caller") or cleaned.endswith(" ग्राहक")
+
+
 # ---- 12. qualify and log lead ----
 def qualify_and_log_lead(
     session_id: str,
@@ -203,6 +217,14 @@ def qualify_and_log_lead(
     budget_inr: float | None = None,
     urgency: str = "normal",
 ) -> dict:
+    if _is_placeholder_caller_name(caller_name):
+        return {
+            "missing_field": "caller_name",
+            "error": (
+                "Real caller name required. Politely ask the caller for their name first "
+                "before calling qualify_and_log_lead—do not use generic placeholders."
+            ),
+        }
     budget_val = float(budget_inr) if budget_inr not in (None, "") else None
     urg = str(urgency or "normal").strip().lower()
     if urg not in ("normal", "high", "urgent", "immediate"):

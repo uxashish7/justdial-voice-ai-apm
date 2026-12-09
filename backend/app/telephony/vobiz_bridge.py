@@ -132,6 +132,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
 _PHONE_RULES = (
     "You are on a live phone call. Answer concisely in 1 to 2 natural spoken sentences with zero markdown. "
     "Use retrieved Justdial RAG knowledge and read-only tools immediately. "
+    "Before calling qualify_and_log_lead, make sure you have the caller's real name (ask briefly if not provided yet)—never use generic placeholders like 'Caller' or 'ग्राहक'. "
     "Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
     "ask the caller for their 4-digit caller PIN (NEVER guess or quote any example digits like 1234) and call verify_caller_pin first, "
     "converting any spoken Hindi/English number words into 4 digits. "

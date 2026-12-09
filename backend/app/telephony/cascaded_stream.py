@@ -242,7 +242,7 @@ class CascadedStreamSession:
             mode="stream",
             system_prompt=f"{base_prompt}\n\n{self.phone_rules}",
             response_length=str(self.ctx.get("response_length") or "low"),
-            verbatim_turns=6,
+            verbatim_turns=10,
             use_context=use_context,
             temperature=float(self.ctx.get("temperature") if self.ctx.get("temperature") is not None else 0.3),
             keys=self.keys,
@@ -251,6 +251,7 @@ class CascadedStreamSession:
             use_rag=use_rag,
             top_k=top_k,
             rerank=False,
+            skip_summary=True,
         )
 
         # 3. Stream LLM deltas -> split sentences -> stream 24 kHz PCM TTS concurrently
