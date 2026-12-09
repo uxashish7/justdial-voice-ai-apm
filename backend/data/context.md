@@ -173,7 +173,7 @@ Justdial paid campaigns and MSME software subscriptions are governed by a transp
 Every MSME can start immediately at zero cost with the JD Verified Free Listing across web, mobile, WhatsApp, and 88888-88888. Assisted product walkthroughs and sandbox demos are available for paid packs including JD Sixer Pack, Smart Assist 24/7 Voice Agent, and JD Omni before committing to a paid plan.
 
 ## Billing
-Justdial operates on a prepaid advance subscription model with monthly and annual billing cycles. Annual upfront plans receive a 20 percent discount on illustrative prototype tiers shown here; actual enterprise and high-demand category quotes vary by city tier, pin code, and category competition. All prices are in INR (₹) excluding applicable GST.
+Justdial operates on a prepaid advance subscription model with monthly and annual billing cycles. Annual upfront plans receive a 20 percent discount; enterprise and high-demand category quotes vary by city tier, pin code, and category competition. All prices are in INR (₹) excluding applicable GST.
 
 ## Cancellation
 Merchants can manage renewals, pause auto-renewals, or request plan adjustments anytime via the Justdial Merchant Portal or by contacting business@justdial.com. Active prepaid campaigns remain live through the end of the current paid cycle, and business listing profile data is retained so free organic visibility continues uninterrupted.
