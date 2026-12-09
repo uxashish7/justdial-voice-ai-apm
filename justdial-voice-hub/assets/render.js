@@ -184,7 +184,7 @@ export function renderHome(catalog) {
       el("a", { href: `products.html?cat=${cat.id}`, class: "card cat-card reveal" }, [
         el("div", { class: `ic ${tone(i)}`, html: icon(catIconName(cat.id)) }),
         el("h3", {}, cat.name),
-        el("div", { class: "muted" }, `${count} apps`),
+        el("div", { class: "muted" }, `${count} packages`),
         el("span", { class: "arrow", html: `Browse ${icon("arrow")}` }),
       ])
     );
@@ -681,7 +681,7 @@ export function renderAbout(catalog) {
       el("a", { href: `products.html?cat=${cat.id}`, class: "card cat-card reveal" }, [
         el("div", { class: `ic ${tone(i)}`, html: icon(catIconName(cat.id)) }),
         el("h3", {}, cat.name),
-        el("div", { class: "muted" }, `${n} apps`),
+        el("div", { class: "muted" }, `${n} packages`),
         el("span", { class: "arrow", html: `Browse ${icon("arrow")}` }),
       ])
     );

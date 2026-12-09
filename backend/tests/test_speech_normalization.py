@@ -76,6 +76,12 @@ class SpeechNormalizationTests(unittest.TestCase):
             {"thinkingConfig": {"thinkingLevel": "MINIMAL"}},
         )
 
+    def test_deepgram_tts_keeps_roman_numbers_without_devanagari(self) -> None:
+        raw = "3 kW package ₹58,000 ka hai"
+        out = tts_service.normalize_for_speech(raw, language="hi", provider="deepgram")
+        self.assertEqual(out, "3 kilowatt package 58,000 rupay ka hai")
+        self.assertIsNone(tts_service._DEVANAGARI_RE.search(out))
+
 
 if __name__ == "__main__":
     unittest.main()

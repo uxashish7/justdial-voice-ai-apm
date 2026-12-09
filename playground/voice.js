@@ -908,6 +908,7 @@ function syncVoices(preferredVoice) {
   $("voice").innerHTML = list.map((v) => `<option value="${v}">${v}</option>`).join("");
   const want = preferredVoice || ($("tts").value === "elevenlabs" ? "Monika (Indian)" : list[0]);
   if (want && list.includes(want)) $("voice").value = want;
+  updateTtsHint();
 }
 function setEngine(eng, save = true) {
   const nextEng = eng === "live" ? "live" : "cascaded";
@@ -952,7 +953,7 @@ const PERSONA_PRESETS = {
     tools_enabled: true,
     enabled_tools: ["create_support_ticket"],
     asr_language: "en",
-    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Whenever a merchant reports a pending KYC, billing dispute, listing edit, or callback issue, call create_support_ticket immediately (using 'Caller Business' if business_name was not given).",
+    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'.",
   },
   genie: {
     knowledge: "rag",
@@ -1005,6 +1006,7 @@ function applyPreset(key, save = true) {
   }
   setActivePresetBtn(key);
   if (save) persistConfig(key);
+  updateTtsHint();
   if (state.on && state.engine === "live") {
     stopLive("reconnecting with preset...");
     startLive();
@@ -1070,6 +1072,18 @@ function updateAsrHint() {
     ? "On-device Web Speech API. Endpointing handled by the browser."
     : "Server ASR. Your turn ends after the endpoint silence below.";
 }
+function updateTtsHint() {
+  const el = $("ttsHint");
+  if (!el) return;
+  const tts = $("tts")?.value || "";
+  const lang = $("asrLang")?.value || "en";
+  const activePreset = document.querySelector("#presetsBar .preset-btn.active")?.dataset.preset || "";
+  const show = state.engine === "cascaded" && tts === "deepgram" && (lang === "hi" || lang === "auto" || activePreset === "hinglish");
+  el.textContent = show
+    ? "Tip: Deepgram Aura-2 is English-focused (~4.6s on Hindi). For Hindi/Hinglish, use ElevenLabs Flash (~380ms) or Cartesia Sonic-3 (~780ms)."
+    : "";
+  el.hidden = !show;
+}
 
 // ---- settings ----
 function initSettings() {
@@ -1110,7 +1124,7 @@ function initSettings() {
 const CFG_V2_FLAG = "jd_cfg_v2_migrated";
 function migrateSavedCfg() {
   try {
-    if (localStorage.getItem(CFG_V2_FLAG) === "2") return;
+    if (localStorage.getItem(CFG_V2_FLAG) === "3") return;
     const raw = localStorage.getItem(CFG_KEY);
     if (raw) {
       const cfg = JSON.parse(raw);
@@ -1119,10 +1133,11 @@ function migrateSavedCfg() {
         if (Number(cfg.endpoint) === 600 || Number(cfg.endpoint) === 700) { cfg.endpoint = 450; changed = true; }
         const isHinglish = cfg.preset_id === "hinglish" || cfg.voice === "Monika (Indian)" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"));
         if (isHinglish && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
+        if ((cfg.tts || "elevenlabs") === "elevenlabs" && cfg.voice === "Sarah") { cfg.voice = "Monika (Indian)"; changed = true; }
         if (changed) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
       }
     }
-    localStorage.setItem(CFG_V2_FLAG, "2");
+    localStorage.setItem(CFG_V2_FLAG, "3");
   } catch {}
 }
 
@@ -1134,6 +1149,7 @@ function init() {
   document.querySelectorAll("#mode button").forEach((b) =>
     b.addEventListener("click", () => { document.querySelectorAll("#mode button").forEach((x) => x.classList.remove("active")); b.classList.add("active"); state.mode = b.dataset.v; }));
   $("tts").addEventListener("change", () => syncVoices());
+  $("asrLang").addEventListener("change", () => updateTtsHint());
   $("asr").addEventListener("change", () => { updateAsrHint(); if (state.on) { stopBrowserASR(); resumeListening(); } });
   document.querySelectorAll("#knowledge button").forEach((b) =>
     b.addEventListener("click", () => { document.querySelectorAll("#knowledge button").forEach((x) => x.classList.remove("active")); b.classList.add("active"); }));

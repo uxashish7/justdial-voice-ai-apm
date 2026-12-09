@@ -4,7 +4,7 @@
 - **Target:** `in-process FastAPI TestClient` (`live`)
 - **Model:** `gemini-flash` (`gemini-3.5-flash-lite`)
 - **Cases Evaluated:** 16 (across `msme`, `support`, `genie`, `hinglish` + guardrails)
-- **Pricing Assumption:** `₹85/USD` (`$0.10/1M` input, `$0.40/1M` output)
+- **Pricing Assumption:** `₹85/USD` (modeled `₹85/USD` benchmark rates; actual Gemini 3.5 Flash Lite billing varies by tier)
 - **Cache Isolation:** `_QUERY_CACHE` cleared before each RAG mode for apples-to-apples cold RAG latency.
 
 ## 1. Mode Summary Comparison
@@ -79,6 +79,14 @@
 | **`cascaded_stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Server RMS VAD (`550 ms` endpoint) -> Zero-`ffmpeg` PCM WAV (`audio.is_pcm16_wav()`) -> BYO ASR (`Deepgram nova-3` `language=multi` / `ElevenLabs`) -> FAISS RAG + `run_stream()` -> Native `24 kHz` PCM sentence TTS | Sustained RMS `clearAudio` interrupt + `verify_caller_pin` (`PHONE_DEMO_PIN`, Hindi/English spoken PIN parser) | 7-slice Chunk-1 TTFA: `ASR`, `RAG`, `LLM`, `Tools`, `TTS`, `Stream Buf` (`50 ms`), `Other/net` + `endpoint_ms` |
 | **`stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Native Gemini Live S2S (`models/gemini-3.8-live`) audio-to-audio + live FAISS RAG & tool dispatch | Gemini `interrupted` -> `clearAudio` + `verify_caller_pin` gate | `Gemini S2S`, `Tools`, `Stream Buf` (`50 ms`), `Other/net` |
 | **`gather`** *(fallback)* | HTTP Webhooks (`/telephony/answer` -> `/telephony/gather` -> `/telephony/poll`) | Carrier `<Gather>` STT (`en-IN` / `hi-IN` / regional) -> `run_batch()` -> MP3 `<Play>` | Carrier `<Gather>` interrupt + `verify_caller_pin` gate | `RAG`, `LLM`, `Tools`, `TTS` |
+
+### Observed Live Call A/B Telemetry (`+91` Cellular Audio)
+
+| Engine Stack | Turns · Tools | TTFA p50 (ms) | TTFA p95 (ms) | Component Timing Notes |
+| :--- | :---: | ---: | ---: | :--- |
+| **Live S2S (`Gemini 3.8 Live`)** | 10 · 3 | 1,519 | 4,483 | `1,473 ms` last turn; single bidirectional audio WebSocket |
+| **Cascaded Stream (`ElevenLabs + Gemini`)** | 6 · 2 | 5,513 | 14,700 | `ASR 588 ms`, `TTS 192 ms` (captured prior to `b041639` `skip_summary=True`) |
+| **Cascaded Stream (`Deepgram + Gemini`)** | 5 · 2 | 6,222 | 10,501 | `ASR 943 ms`, `TTS 141 ms` (captured prior to `b041639` `skip_summary=True`) |
 
 ## 6. Observed Failures & Notes
 

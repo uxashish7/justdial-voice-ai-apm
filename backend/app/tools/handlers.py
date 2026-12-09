@@ -251,6 +251,19 @@ def qualify_and_log_lead(
     }
 
 
+_PLACEHOLDER_BUSINESS_NAMES = frozenset({
+    "", "caller business", "caller", "customer", "unknown", "na", "n/a", "none", "test", "ग्राहक",
+})
+
+
+def _is_placeholder_business_name(name: str | None) -> bool:
+    cleaned = " ".join(str(name or "").strip().split())
+    low = cleaned.lower()
+    if low in _PLACEHOLDER_BUSINESS_NAMES:
+        return True
+    return low.endswith(" caller") or cleaned.endswith(" ग्राहक")
+
+
 # ---- 13. create support ticket ----
 def create_support_ticket(
     session_id: str,
@@ -260,6 +273,14 @@ def create_support_ticket(
     kyc_doc_type: str | None = None,
     callback_needed: bool = True,
 ) -> dict:
+    if _is_placeholder_business_name(business_name):
+        return {
+            "missing_field": "business_name",
+            "error": (
+                "Real business name required. Ask the merchant for their business name first "
+                "before calling create_support_ticket."
+            ),
+        }
     issue = str(issue_type or "general").strip().lower()
     if issue not in _ISSUE_TYPES:
         issue = "general"

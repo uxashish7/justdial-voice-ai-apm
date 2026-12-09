@@ -8,7 +8,6 @@ WebSocket audio frames without legacy <Gather> webhooks:
 from __future__ import annotations
 
 import asyncio
-import audioop
 import base64
 import json
 import logging
@@ -16,6 +15,7 @@ import re
 import time
 from typing import Any, Callable
 
+import numpy as np
 from fastapi import WebSocket
 
 from app import audio
@@ -37,10 +37,8 @@ def _pcm_rms(pcm: bytes) -> float:
     aligned = len(pcm) - (len(pcm) % 2)
     if aligned < 2:
         return 0.0
-    try:
-        return float(audioop.rms(pcm[:aligned], 2))
-    except audioop.error:
-        return 0.0
+    samples = np.frombuffer(pcm[:aligned], dtype=np.int16).astype(np.float32)
+    return float(np.sqrt(np.mean(samples * samples)))
 
 
 class CascadedStreamSession:
@@ -234,7 +232,7 @@ class CascadedStreamSession:
 
         base_prompt = (self.ctx.get("system_prompt") or "").strip() or preset["prompt"]
         model_key = str(self.ctx.get("model_key") or "gemini-flash")
-        top_k = max(1, min(int(self.ctx.get("top_k") or preset["top_k"]), 8))
+        top_k = max(1, min(int(self.ctx.get("top_k") or preset["top_k"]), 3))
         req = ChatRequest(
             session_id=self.session_id,
             message=user_text,

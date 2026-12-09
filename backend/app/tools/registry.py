@@ -82,9 +82,9 @@ TOOLS: tuple[ToolSpec, ...] = (
              }, ["caller_name", "category", "city_pincode", "requirement"]),
              H.qualify_and_log_lead, True),
     ToolSpec("create_support_ticket",
-             "Create a Justdial merchant support or Instant KYC callback ticket.",
+             "Create a Justdial merchant support or Instant KYC callback ticket. Ask for the merchant's real business name first—never invent placeholders like 'Caller Business'.",
              _schema({
-                 "business_name": {"type": "string", "description": "Merchant or business name."},
+                 "business_name": {"type": "string", "description": "Merchant's actual business name. Ask before calling this tool—never pass 'Caller Business', 'Customer', or 'ग्राहक'."},
                  "issue_type": {"type": "string",
                                 "enum": ["kyc_onboarding", "billing_dispute", "listing_edit", "technical", "general"],
                                 "description": "Category of the support issue."},

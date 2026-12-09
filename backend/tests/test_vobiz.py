@@ -289,6 +289,17 @@ class VobizStreamTests(unittest.TestCase):
         self.assertEqual(t0["meta"]["prompt_tokens"], 710)
         self.assertEqual(log_data["summary"]["cascaded_stream_p50_ttfa_ms"], t0["latency"]["ttfa_ms"])
 
+    def test_pcm_rms_numpy_and_no_audioop_import(self) -> None:
+        import inspect
+        from app.telephony import cascaded_stream
+
+        self.assertNotIn("audioop", inspect.getsource(cascaded_stream))
+        self.assertNotIn("audioop", inspect.getsource(vobiz_bridge))
+        self.assertEqual(cascaded_stream._pcm_rms(b""), 0.0)
+        self.assertEqual(cascaded_stream._pcm_rms(b"\x00\x00" * 160), 0.0)
+        rms = cascaded_stream._pcm_rms(b"\xb8\x0b" * 160)  # 3000 int16 amplitude
+        self.assertAlmostEqual(rms, 3000.0, delta=0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

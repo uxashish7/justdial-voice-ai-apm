@@ -18,7 +18,9 @@ plus telephony credentials (`VOBIZ_AUTH_ID`, `VOBIZ_AUTH_TOKEN`,
 To keep public web endpoints in Strict BYO-Key mode (`GET /health` reports
 `keys_env` false) while enabling direct `+91` inbound calls, set dedicated
 `INBOUND_GEMINI_API_KEY`, `INBOUND_ELEVENLABS_API_KEY`, and
-`INBOUND_DEEPGRAM_API_KEY` env vars on the server.
+`INBOUND_DEEPGRAM_API_KEY` env vars on the server. Set `INBOUND_ADMIN_KEY`
+(or `VOBIZ_AUTH_TOKEN`) to protect `POST/DELETE /telephony/inbound_config`
+against unauthenticated updates (`X-Inbound-Admin-Key` or `X-Vobiz-Auth-Token`).
 
 ## Build the corpus (Phase 0)
 

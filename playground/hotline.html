@@ -35,7 +35,7 @@
           <button type="button" data-v="stream" class="active">Live S2S (Gemini Live)</button>
           <button type="button" data-v="cascaded_stream">Cascaded Stream (ASR &#8594; LLM &#8594; TTS)</button>
         </div>
-        <small class="hint" id="engineHint">Live S2S: Vobiz 16kHz PCM &#8594; Gemini Live &#8594; 24kHz audio with clearAudio barge-in.</small>
+        <small class="hint" id="engineHint">Live S2S (~1.5s p50): Vobiz 16kHz PCM &#8594; Gemini Live &#8594; 24kHz audio + tools over one WebSocket.</small>
       </label>
 
       <div class="field">
@@ -64,7 +64,11 @@
         <small class="hint">Server VAD streams utterances directly to your chosen ASR provider.</small>
       </label>
 
-      <label class="field cascaded-only"><span>TTS (24 kHz PCM stream)</span><select id="tts"></select></label>
+      <label class="field cascaded-only">
+        <span>TTS (24 kHz PCM stream)</span>
+        <select id="tts"></select>
+        <small class="hint" id="ttsHint" hidden></small>
+      </label>
       <label class="field"><span>Voice</span><select id="voice"></select></label>
 
       <label class="field cascaded-only">
@@ -210,6 +214,7 @@
       <label class="field"><span>Vobiz Auth ID (optional)</span><input id="k_vobiz_auth_id" type="password" placeholder="MA..." /></label>
       <label class="field"><span>Vobiz Auth Token (optional)</span><input id="k_vobiz_auth_token" type="password" placeholder="Vobiz auth token" /></label>
       <label class="field"><span>Vobiz Caller ID (optional)</span><input id="k_vobiz_from" type="tel" placeholder="+918064264631" /></label>
+      <label class="field"><span>Inbound Admin Key (optional)</span><input id="k_inbound_admin" type="password" placeholder="Locks POST/DELETE /telephony/inbound_config" /></label>
       <label class="field"><span>Backend URL</span><input id="apiBase" type="text" /></label>
       <div class="dialog-actions">
         <button value="cancel" class="btn btn-ghost">Close</button>

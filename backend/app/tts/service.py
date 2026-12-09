@@ -121,14 +121,18 @@ def _num_to_hindi(match: re.Match) -> str:
     return out
 
 
-def normalize_for_speech(text: str, language: str | None = None) -> str:
+def normalize_for_speech(text: str, language: str | None = None, provider: str | None = None) -> str:
     """Normalize markdown, INR currency symbols, slash units, and Hindi numbers for natural TTS."""
     s = re.sub(r"[*`]+", "", (text or "").strip())
     if not s:
         return ""
     lang = (language or "").strip().lower()
     has_devanagari = bool(_DEVANAGARI_RE.search(s))
-    use_devanagari = has_devanagari or lang in ("hi", "hi-in")
+    if (provider or "").strip().lower() == "deepgram":
+        # Aura-2 models are English/Spanish-focused; keep Roman/ASCII numbers unless text already uses Devanagari.
+        use_devanagari = has_devanagari
+    else:
+        use_devanagari = has_devanagari or lang in ("hi", "hi-in")
     is_hi = use_devanagari or is_hindi_or_hinglish(s, language)
 
     if use_devanagari:
@@ -365,7 +369,7 @@ def synthesize(
     raw_text = (text or "").strip()
     if not raw_text:
         raise ValueError("Empty text for TTS.")
-    spoken = normalize_for_speech(raw_text, language)
+    spoken = normalize_for_speech(raw_text, language, provider=provider)
     if not spoken:
         raise ValueError("Empty text for TTS.")
     v = _default_voice(provider, voice)

@@ -31,17 +31,18 @@
         localStorage.setItem(CK, JSON.stringify({
           model_key: "gemini-flash", response_length: "medium", temperature: 0.5,
           knowledge: "rag", tools_enabled: true,
-          asr: "elevenlabs", asr_language: "en", tts: "elevenlabs", voice: "Sarah",
+          asr: "elevenlabs", asr_language: "en", tts: "elevenlabs", voice: "Monika (Indian)",
           endpoint: 450, buffer: 120, barge: "medium", verbatim_turns: 6
         }));
-      } else if (localStorage.getItem("jd_cfg_v2_migrated") !== "2") {
+      } else if (localStorage.getItem("jd_cfg_v2_migrated") !== "3") {
         var ch = false;
         if (Number(cur.endpoint) === 600 || Number(cur.endpoint) === 700) { cur.endpoint = 450; ch = true; }
         var isHi = cur.preset_id === "hinglish" || cur.voice === "Monika (Indian)" || (typeof cur.system_prompt === "string" && cur.system_prompt.indexOf("Hinglish") !== -1);
         if (isHi && cur.asr === "gemini") { cur.asr = "elevenlabs"; ch = true; }
+        if ((cur.tts || "elevenlabs") === "elevenlabs" && cur.voice === "Sarah") { cur.voice = "Monika (Indian)"; ch = true; }
         if (ch) localStorage.setItem(CK, JSON.stringify(cur));
       }
-      try { localStorage.setItem("jd_cfg_v2_migrated", "2"); } catch (e) {}
+      try { localStorage.setItem("jd_cfg_v2_migrated", "3"); } catch (e) {}
       if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem("jd_pg_base") || "")) {
         localStorage.setItem("jd_pg_base", window.JD_API_BASE);
       }

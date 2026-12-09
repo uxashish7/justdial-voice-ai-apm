@@ -235,7 +235,7 @@ const PERSONA_PRESETS = {
     tools_enabled: true,
     enabled_tools: ["create_support_ticket"],
     asr_language: "en",
-    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Whenever a merchant reports a pending KYC, billing dispute, listing edit, or callback issue, call create_support_ticket immediately (using 'Caller Business' if business_name was not given).",
+    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'.",
   },
   genie: {
     knowledge: "rag",
@@ -318,7 +318,7 @@ function persistConfig(presetKey = null) {
     if (preset.asr) next.asr = preset.asr;
     if (preset.tts) next.tts = preset.tts;
     if (preset.voice) next.voice = preset.voice;
-    else if (prev.preset_id === "hinglish" && presetKey !== "hinglish") next.voice = "Sarah";
+    else if (prev.preset_id === "hinglish" && presetKey !== "hinglish" && (!next.tts || next.tts === "elevenlabs")) next.voice = "Monika (Indian)";
   }
   if (presetKey) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
@@ -557,7 +557,7 @@ function init() {
   initSettings();
   if ($("bannerKeysBtn")) $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
   try {
-    if (localStorage.getItem("jd_cfg_v2_migrated") !== "2") {
+    if (localStorage.getItem("jd_cfg_v2_migrated") !== "3") {
       const raw = localStorage.getItem(CFG_KEY);
       if (raw) {
         const cfg = JSON.parse(raw);
@@ -566,10 +566,11 @@ function init() {
           if (Number(cfg.endpoint) === 600 || Number(cfg.endpoint) === 700) { cfg.endpoint = 450; changed = true; }
           const isHinglish = cfg.preset_id === "hinglish" || cfg.voice === "Monika (Indian)" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"));
           if (isHinglish && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
+          if ((cfg.tts || "elevenlabs") === "elevenlabs" && cfg.voice === "Sarah") { cfg.voice = "Monika (Indian)"; changed = true; }
           if (changed) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
         }
       }
-      localStorage.setItem("jd_cfg_v2_migrated", "2");
+      localStorage.setItem("jd_cfg_v2_migrated", "3");
     }
   } catch {}
   let savedCfg = {};

@@ -7,8 +7,8 @@ Strict BYO-Key isolation through short-lived in-memory call tokens (900s TTL).
 from __future__ import annotations
 
 import asyncio
-import audioop
 import base64
+import hmac
 import json
 import logging
 import math
@@ -30,7 +30,7 @@ from pydantic import BaseModel, Field
 from app.live import gemini_live
 from app.llm.orchestrator import ChatRequest, run_batch
 from app.llm.providers.base import SharedAsyncClient
-from app.telephony.cascaded_stream import CascadedStreamSession
+from app.telephony.cascaded_stream import CascadedStreamSession, _pcm_rms
 from app.tools import cart_store, jd_ops_store
 from app.tts import service as tts_service
 
@@ -133,6 +133,7 @@ _PHONE_RULES = (
     "You are on a live phone call. Answer concisely in 1 to 2 natural spoken sentences with zero markdown. "
     "Use retrieved Justdial RAG knowledge and read-only tools immediately. "
     "Before calling qualify_and_log_lead, make sure you have the caller's real name (ask briefly if not provided yet)—never use generic placeholders like 'Caller' or 'ग्राहक'. "
+    "Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'. "
     "Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
     "ask the caller for their 4-digit caller PIN (NEVER guess or quote any example digits like 1234) and call verify_caller_pin first, "
     "converting any spoken Hindi/English number words into 4 digits. "
@@ -971,6 +972,28 @@ def _ctx_from_body(body: InboundConfigBody, request: Request | None = None) -> d
     }
 
 
+def _check_inbound_admin(request: Request) -> JSONResponse | None:
+    expected = (os.getenv("INBOUND_ADMIN_KEY") or os.getenv("VOBIZ_AUTH_TOKEN") or "").strip()
+    if not expected:
+        return None
+    provided = (
+        request.headers.get("x-inbound-admin-key")
+        or request.headers.get("x-vobiz-auth-token")
+        or ""
+    ).strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": (
+                    "Inbound admin key (or Vobiz Auth Token) required in API keys "
+                    "to modify live inbound hotline settings."
+                )
+            },
+        )
+    return None
+
+
 @router.get("/inbound_config")
 def get_inbound_config() -> dict[str, Any]:
     prof = _get_inbound_profile()
@@ -978,7 +1001,10 @@ def get_inbound_config() -> dict[str, Any]:
 
 
 @router.post("/inbound_config")
-def set_inbound_config(body: InboundConfigBody) -> dict[str, Any]:
+def set_inbound_config(body: InboundConfigBody, request: Request):
+    denied = _check_inbound_admin(request)
+    if denied is not None:
+        return denied
     # Never store client API keys globally; inbound calls use server env keys with active persona/engine config.
     cfg = _ctx_from_body(body, None)
     for k in ("gemini_key", "elevenlabs_key", "openai_key", "deepgram_key", "cartesia_key"):
@@ -988,7 +1014,10 @@ def set_inbound_config(body: InboundConfigBody) -> dict[str, Any]:
 
 
 @router.delete("/inbound_config")
-def clear_inbound_config() -> dict[str, Any]:
+def clear_inbound_config(request: Request):
+    denied = _check_inbound_admin(request)
+    if denied is not None:
+        return denied
     _set_inbound_profile({})
     return {"active": False, "default_mode": vobiz_mode()}
 
@@ -1303,11 +1332,8 @@ class VobizStreamRelay:
                 if not raw_pcm:
                     continue
                 if not turn_clock.get("model_speaking"):
-                    try:
-                        if len(raw_pcm) >= 2 and audioop.rms(raw_pcm[: len(raw_pcm) - (len(raw_pcm) % 2)], 2) > 400:
-                            turn_clock["speech_ts"] = time.perf_counter()
-                    except audioop.error:
-                        pass
+                    if _pcm_rms(raw_pcm) > 400:
+                        turn_clock["speech_ts"] = time.perf_counter()
                 clean_b64 = base64.b64encode(raw_pcm).decode("ascii")
                 await gemini_ws.send(json.dumps({
                     "realtimeInput": {

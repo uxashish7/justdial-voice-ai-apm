@@ -304,7 +304,7 @@ class TelephonyTests(unittest.TestCase):
         token = "tok_engine_switch"
         vobiz_bridge._put_ctx(token, {"engine": "gather", "preset": "support", "gemini_key": "gm-test"})
         try:
-            with patch.dict("os.environ", {"VOBIZ_MODE": "stream"}), TestClient(app) as client:
+            with patch.dict("os.environ", {"VOBIZ_MODE": "stream", "INBOUND_ADMIN_KEY": "", "VOBIZ_AUTH_TOKEN": ""}), TestClient(app) as client:
                 with patch.object(vobiz_bridge.tts_service, "synthesize", side_effect=RuntimeError("skip")):
                     r = client.post(f"/telephony/answer?call_token={token}", headers=headers)
                     self.assertEqual(r.status_code, 200)
@@ -546,6 +546,76 @@ class TelephonyTests(unittest.TestCase):
 
         asyncio.run(_run())
         orchestrator.reset_session("tel-skip-sum")
+
+    def test_inbound_config_admin_guard(self) -> None:
+        vobiz_bridge._set_inbound_profile({})
+        payload = {"engine": "stream", "preset": "msme", "knowledge": "rag", "model_key": "gemini-flash"}
+        with patch.dict("os.environ", {"INBOUND_ADMIN_KEY": "adm-secret", "VOBIZ_AUTH_TOKEN": "vob-secret"}), \
+             TestClient(app) as client:
+            r_no_hdr = client.post("/telephony/inbound_config", json=payload)
+            self.assertEqual(r_no_hdr.status_code, 403)
+            self.assertIn("Inbound admin key", r_no_hdr.json().get("error", ""))
+
+            r_bad_hdr = client.delete("/telephony/inbound_config", headers={"X-Inbound-Admin-Key": "wrong"})
+            self.assertEqual(r_bad_hdr.status_code, 403)
+
+            r_ok_adm = client.post(
+                "/telephony/inbound_config",
+                json=payload,
+                headers={"X-Inbound-Admin-Key": "adm-secret"},
+            )
+            self.assertEqual(r_ok_adm.status_code, 200)
+            self.assertTrue(r_ok_adm.json().get("active"))
+
+            # When only VOBIZ_AUTH_TOKEN is set, X-Vobiz-Auth-Token header also authorizes
+            r_del = client.delete("/telephony/inbound_config", headers={"X-Inbound-Admin-Key": "adm-secret"})
+            self.assertEqual(r_del.status_code, 200)
+            self.assertFalse(r_del.json().get("active"))
+
+        with patch.dict("os.environ", {"INBOUND_ADMIN_KEY": "", "VOBIZ_AUTH_TOKEN": "vob-only"}), \
+             TestClient(app) as client:
+            self.assertEqual(client.post("/telephony/inbound_config", json=payload).status_code, 403)
+            ok = client.post(
+                "/telephony/inbound_config",
+                json=payload,
+                headers={"X-Vobiz-Auth-Token": "vob-only"},
+            )
+            self.assertEqual(ok.status_code, 200)
+            client.delete("/telephony/inbound_config", headers={"X-Vobiz-Auth-Token": "vob-only"})
+        vobiz_bridge._set_inbound_profile({})
+
+    def test_create_support_ticket_rejects_placeholder_business_names(self) -> None:
+        from app.tools import handlers
+
+        sid = "tel-tkt-guard"
+        jd_ops_store.clear_ops(sid)
+        with patch.dict("os.environ", {"PHONE_DEMO_PIN": "4030"}):
+            handlers.verify_caller_pin(sid, "4030")
+            for bad in ("Caller Business", "ग्राहक", ""):
+                res = tools_registry.dispatch(
+                    "create_support_ticket",
+                    {
+                        "business_name": bad,
+                        "issue_type": "kyc_onboarding",
+                        "summary": "Need KYC status",
+                    },
+                    sid,
+                )
+                self.assertEqual(res.get("missing_field"), "business_name")
+                self.assertEqual(jd_ops_store.get_tickets(sid), [])
+
+            ok = tools_registry.dispatch(
+                "create_support_ticket",
+                {
+                    "business_name": "Royal Electronics",
+                    "issue_type": "kyc_onboarding",
+                    "summary": "Need KYC status",
+                },
+                sid,
+            )
+            self.assertIn("ticket_id", ok)
+            self.assertEqual(len(jd_ops_store.get_tickets(sid)), 1)
+        jd_ops_store.clear_ops(sid)
 
 
 if __name__ == "__main__":

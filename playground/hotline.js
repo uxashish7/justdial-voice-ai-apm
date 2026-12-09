@@ -123,6 +123,7 @@ function authHeaders(extra) {
   if (state.keys.vobiz_auth_id) h["X-Vobiz-Auth-Id"] = state.keys.vobiz_auth_id;
   if (state.keys.vobiz_auth_token) h["X-Vobiz-Auth-Token"] = state.keys.vobiz_auth_token;
   if (state.keys.vobiz_from) h["X-Vobiz-From"] = state.keys.vobiz_from;
+  if (state.keys.inbound_admin) h["X-Inbound-Admin-Key"] = state.keys.inbound_admin;
   return h;
 }
 
@@ -188,9 +189,22 @@ function setEngine(eng) {
     el.querySelectorAll("select, input, button").forEach((c) => { c.disabled = !isCascaded; });
   });
   $("engineHint").textContent = isCascaded
-    ? "Cascaded Stream: Vobiz 16kHz PCM -> VAD + Barge-in -> BYO ASR -> run_stream() -> 24kHz sentence TTS."
-    : "Live S2S: Vobiz 16kHz PCM -> Gemini Live -> 24kHz audio with clearAudio barge-in.";
+    ? "Cascaded Stream (~3–6s on multi-step tool turns): trades latency for swappable Deepgram/ElevenLabs ASR/TTS & 7-slice visibility."
+    : "Live S2S (~1.5s p50): Vobiz 16kHz PCM -> Gemini Live -> 24kHz audio + tools over one WebSocket.";
   syncVoices();
+  updateTtsHint();
+}
+
+function updateTtsHint() {
+  const el = $("ttsHint");
+  if (!el) return;
+  const tts = $("tts")?.value || "";
+  const lang = $("asrLang")?.value || "en";
+  const show = state.engine === "cascaded_stream" && tts === "deepgram" && (lang === "hi" || lang === "auto" || state.preset === "hinglish");
+  el.textContent = show
+    ? "Tip: Deepgram Aura-2 is English-focused (~4.6s on Hindi). For Hindi/Hinglish, use ElevenLabs Flash (~380ms) or Cartesia Sonic-3 (~780ms)."
+    : "";
+  el.hidden = !show;
 }
 
 function applyPreset(key) {
@@ -215,6 +229,7 @@ function applyPreset(key) {
     $("tts").value = p.tts;
   }
   if (state.engine === "cascaded_stream") syncVoices(p.voice);
+  updateTtsHint();
 }
 
 function syncVoices(preferred) {
@@ -488,13 +503,16 @@ async function applyInboundProfile() {
   try {
     const r = await fetch(BASE + "/telephony/inbound_config", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(payload),
     });
-    const d = await r.json();
+    const d = await r.json().catch(() => ({}));
     if (r.ok && d.active) {
       $("callStatus").textContent = `Direct inbound calls to ${$("telNumber").textContent} now use ${payload.engine} · ${payload.preset}.`;
       refreshTelephonyStatus();
+    } else {
+      $("callStatus").textContent = d.error || `Inbound config update rejected (HTTP ${r.status}).`;
+      setStatusPill("error", false);
     }
   } catch (e) {
     $("callStatus").textContent = "Failed to set inbound config: " + e.message;
@@ -503,10 +521,21 @@ async function applyInboundProfile() {
 
 async function resetInboundProfile() {
   try {
-    await fetch(BASE + "/telephony/inbound_config", { method: "DELETE" });
-    $("callStatus").textContent = "Inbound calls reset to server default.";
-    refreshTelephonyStatus();
-  } catch {}
+    const r = await fetch(BASE + "/telephony/inbound_config", {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok) {
+      $("callStatus").textContent = "Inbound calls reset to server default.";
+      refreshTelephonyStatus();
+    } else {
+      $("callStatus").textContent = d.error || `Inbound config reset rejected (HTTP ${r.status}).`;
+      setStatusPill("error", false);
+    }
+  } catch (e) {
+    $("callStatus").textContent = "Failed to reset inbound config: " + e.message;
+  }
 }
 
 function downloadTrace() {
@@ -579,6 +608,7 @@ async function loadVoices() {
     const wantTts = saved.tts && state.voices[saved.tts] ? saved.tts : "elevenlabs";
     if (state.voices[wantTts]) $("tts").value = wantTts;
     syncVoices(state.engine === "stream" ? (saved.live_voice || "Aoede") : saved.voice);
+    updateTtsHint();
   } catch {}
 }
 
@@ -606,6 +636,7 @@ function initSettings() {
     $("k_vobiz_auth_id").value = state.keys.vobiz_auth_id || "";
     $("k_vobiz_auth_token").value = state.keys.vobiz_auth_token || "";
     $("k_vobiz_from").value = state.keys.vobiz_from || "";
+    if ($("k_inbound_admin")) $("k_inbound_admin").value = state.keys.inbound_admin || "";
     $("apiBase").value = BASE;
     dlg.showModal();
   });
@@ -621,6 +652,7 @@ function initSettings() {
       vobiz_auth_id: $("k_vobiz_auth_id").value.trim(),
       vobiz_auth_token: $("k_vobiz_auth_token").value.trim(),
       vobiz_from: $("k_vobiz_from").value.trim(),
+      inbound_admin: $("k_inbound_admin") ? $("k_inbound_admin").value.trim() : (state.keys.inbound_admin || ""),
     };
     localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
     if ($("apiBase").value.trim()) {
@@ -658,7 +690,8 @@ function init() {
   $("topk").addEventListener("input", (e) => { $("topkVal").textContent = e.target.value; });
   $("endpoint").addEventListener("input", (e) => { $("epVal").textContent = e.target.value; });
   $("temp").addEventListener("input", (e) => { $("tempVal").textContent = (Number(e.target.value) / 10).toFixed(1); });
-  $("tts").addEventListener("change", () => syncVoices());
+  $("tts").addEventListener("change", () => { syncVoices(); updateTtsHint(); });
+  $("asrLang").addEventListener("change", () => updateTtsHint());
   $("toolsAll").addEventListener("click", () => setToolCheckboxes(null));
   $("toolsNone").addEventListener("click", () => setToolCheckboxes([]));
 

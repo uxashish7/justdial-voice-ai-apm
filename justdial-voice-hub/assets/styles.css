@@ -467,6 +467,13 @@ p { margin: 0 0 1rem; }
 @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } }
 
 /* ---------- Responsive ---------- */
+@media (max-width: 1120px) {
+  .nav-inner { gap: .95rem; }
+  .nav-links { gap: .2rem; margin-left: .25rem; }
+  .nav-links a { padding: .46rem .64rem; font-size: .9rem; }
+  .nav-cta { gap: .45rem; }
+  .nav-cta .btn-sm { padding: .48rem .85rem; font-size: .84rem; }
+}
 @media (max-width: 1080px) {
   .grid-5 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .grid-5 > :nth-child(-n+3) { grid-column: span 2; }
