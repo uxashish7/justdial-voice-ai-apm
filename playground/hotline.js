@@ -416,12 +416,13 @@ function renderCallLog(d) {
 }
 
 // ---- Polling & API calls ----
-function stopPoll() {
+function stopPoll(reason = "") {
   if (state.pollTimer) {
     clearInterval(state.pollTimer);
     state.pollTimer = null;
   }
   $("stopPollBtn").hidden = true;
+  if (reason) $("callStatus").textContent = reason;
 }
 
 async function fetchCallLogOnce() {
@@ -442,7 +443,7 @@ function startPoll(callSid) {
   state.pollTimer = setInterval(() => {
     polls += 1;
     fetchCallLogOnce();
-    if (polls >= 60) stopPoll();
+    if (polls >= 400) stopPoll("Live polling auto-paused after ~12m — click Refresh log to continue.");
   }, 1800);
 }
 
@@ -659,8 +660,11 @@ function init() {
   $("toolsNone").addEventListener("click", () => setToolCheckboxes([]));
 
   $("callNowBtn").addEventListener("click", triggerCallNow);
-  $("refreshLogBtn").addEventListener("click", fetchCallLogOnce);
-  $("stopPollBtn").addEventListener("click", stopPoll);
+  $("refreshLogBtn").addEventListener("click", () => {
+    if (state.activeCallSid && !state.pollTimer) startPoll(state.activeCallSid);
+    else fetchCallLogOnce();
+  });
+  $("stopPollBtn").addEventListener("click", () => stopPoll("Live polling paused — click Refresh log to resume."));
   $("applyInboundBtn").addEventListener("click", applyInboundProfile);
   $("resetInboundBtn").addEventListener("click", resetInboundProfile);
   $("downloadTraceBtn").addEventListener("click", downloadTrace);

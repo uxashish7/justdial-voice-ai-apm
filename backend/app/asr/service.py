@@ -140,7 +140,8 @@ def _deepgram(wav: bytes, key: str, lang: str | None) -> str:
     if lang:
         params["language"] = lang
     else:
-        params["detect_language"] = "true"
+        # Nova-3 uses language=multi for Hindi/English code-switching rather than global detect_language.
+        params["language"] = "multi"
     r = _CLIENT.post(
         "https://api.deepgram.com/v1/listen",
         params=params,

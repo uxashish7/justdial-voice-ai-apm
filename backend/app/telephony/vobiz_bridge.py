@@ -131,9 +131,12 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
 
 _PHONE_RULES = (
     "You are on a live phone call. Answer concisely in 1 to 2 natural spoken sentences with zero markdown. "
-    "Use retrieved Justdial RAG knowledge and read-only tools immediately. Before executing any write tool "
-    "(add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
-    "ask the caller for their 4-digit demo PIN and call verify_caller_pin first."
+    "Use retrieved Justdial RAG knowledge and read-only tools immediately. "
+    "Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
+    "ask the caller for their 4-digit caller PIN (NEVER guess or quote any example digits like 1234) and call verify_caller_pin first, "
+    "converting any spoken Hindi/English number words into 4 digits. "
+    "Strict capability guardrails: You CANNOT send emails, collect email addresses, or transfer/connect calls to a human representative on this automated line. "
+    "If the caller asks you to send an email or transfer to a customer representative, clearly say NO—explain that email sending and live agent transfer are not available on this automated call, and instead offer to log a callback lead via qualify_and_log_lead or a support ticket via create_support_ticket after verifying their 4-digit PIN."
 )
 
 

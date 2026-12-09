@@ -335,15 +335,41 @@ def lookup_verified_quotes(
 
 
 # ---- 15. verify caller PIN (phone sessions) ----
+_DIGIT_TRANS = str.maketrans("०१२३४५६७८९", "0123456789")
+_SPOKEN_DIGIT_WORDS = {
+    "0": "0", "zero": "0", "oh": "0", "o": "0", "shunya": "0", "sunya": "0", "sifar": "0",
+    "शून्य": "0", "जीरो": "0", "ज़ीरो": "0", "सिफर": "0", "सिफ़र": "0",
+    "1": "1", "one": "1", "ek": "1", "एक": "1",
+    "2": "2", "two": "2", "do": "2", "दो": "2",
+    "3": "3", "three": "3", "teen": "3", "तीन": "3",
+    "4": "4", "four": "4", "char": "4", "chaar": "4", "चार": "4",
+    "5": "5", "five": "5", "paanch": "5", "panch": "5", "पांच": "5", "पाँच": "5",
+    "6": "6", "six": "6", "chhe": "6", "che": "6", "छह": "6", "छ": "6", "छे": "6",
+    "7": "7", "seven": "7", "saat": "7", "sat": "7", "सात": "7",
+    "8": "8", "eight": "8", "aath": "8", "ath": "8", "आठ": "8",
+    "9": "9", "nine": "9", "nau": "9", "नौ": "9",
+}
+
+
+def _parse_spoken_pin(raw: str) -> str:
+    """Convert raw digits, Devanagari numerals, or Hindi/English digit words into ASCII digits."""
+    norm = str(raw or "").strip().translate(_DIGIT_TRANS)
+    digits_only = re.sub(r"\D+", "", norm)
+    if digits_only:
+        return digits_only
+    tokens = re.findall(r"[\w\u0900-\u097F]+", norm.lower())
+    return "".join(_SPOKEN_DIGIT_WORDS[t] for t in tokens if t in _SPOKEN_DIGIT_WORDS)
+
+
 def verify_caller_pin(session_id: str, pin: str) -> dict:
     expected = (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip()
-    given = re.sub(r"\D+", "", str(pin or "").strip())
+    given = _parse_spoken_pin(pin)
     if not given:
-        return {"verified": False, "error": "Missing 4-digit PIN. Ask the caller for their 4-digit demo PIN."}
+        return {"verified": False, "error": "Missing 4-digit PIN. Ask the caller to speak their 4-digit caller PIN."}
     if given == expected:
         ops.set_phone_verified(session_id, True)
         return {
             "verified": True,
             "message": "Caller PIN verified. Cart, checkout, lead logging, and support ticket actions are now unlocked for this call.",
         }
-    return {"verified": False, "error": "Invalid PIN. Please ask the caller for the 4-digit demo PIN (1234)."}
+    return {"verified": False, "error": "Invalid PIN. Please ask the caller to repeat their 4-digit caller PIN."}

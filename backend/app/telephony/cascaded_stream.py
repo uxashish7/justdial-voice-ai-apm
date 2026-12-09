@@ -81,7 +81,9 @@ class CascadedStreamSession:
         self._play_started_at = 0.0
         self._barge_ins = 0
 
-    async def _send_play_audio(self, pcm_24k: bytes) -> int:
+    async def _send_play_audio(
+        self, pcm_24k: bytes, on_first_chunk: Callable[[], None] | None = None
+    ) -> int:
         if not pcm_24k:
             return 0
         now = time.perf_counter()
@@ -102,6 +104,8 @@ class CascadedStreamSession:
                     },
                 })
             chunks += 1
+            if chunks == 1 and on_first_chunk is not None:
+                on_first_chunk()
             await asyncio.sleep(0)
         return chunks
 
@@ -131,7 +135,13 @@ class CascadedStreamSession:
         return "", ""
 
     async def _synth_and_stream(
-        self, text: str, tts_prov: str, voice: str | None, tts_key: str, lang: str
+        self,
+        text: str,
+        tts_prov: str,
+        voice: str | None,
+        tts_key: str,
+        lang: str,
+        on_first_chunk: Callable[[], None] | None = None,
     ) -> tuple[float, int]:
         res = await asyncio.to_thread(
             tts_service.synthesize,
@@ -142,7 +152,7 @@ class CascadedStreamSession:
             language=lang,
             output_format="pcm_24000",
         )
-        chunks = await self._send_play_audio(res.get("audio") or b"")
+        chunks = await self._send_play_audio(res.get("audio") or b"", on_first_chunk=on_first_chunk)
         return float(res.get("tts_ms") or 0.0), chunks
 
     async def _play_greeting(self, preset_key: str, lang: str, voice: str | None) -> None:
@@ -258,16 +268,21 @@ class CascadedStreamSession:
 
         async def _tts_consumer() -> None:
             nonlocal first_tts_ms, first_audio_sent_at, audio_chunks
+            def _mark_first() -> None:
+                nonlocal first_audio_sent_at
+                if not first_audio_sent_at:
+                    first_audio_sent_at = time.perf_counter()
+
             while True:
                 sent = await tts_queue.get()
                 if sent is None:
                     break
                 try:
-                    t_ms, n_chunks = await self._synth_and_stream(sent, tts_prov, voice, tts_key, tts_lang)
+                    t_ms, n_chunks = await self._synth_and_stream(
+                        sent, tts_prov, voice, tts_key, tts_lang, on_first_chunk=_mark_first
+                    )
                     if not first_tts_ms:
                         first_tts_ms = round(t_ms, 2)
-                    if n_chunks > 0 and not first_audio_sent_at:
-                        first_audio_sent_at = time.perf_counter()
                     audio_chunks += n_chunks
                 except asyncio.CancelledError:
                     raise

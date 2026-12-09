@@ -80,7 +80,8 @@ class ProviderRegistryAndTests(unittest.TestCase):
         self.assertEqual(out_auto["provider"], "deepgram")
         self.assertEqual(out_auto["language"], "auto")
         self.assertEqual(calls[0]["params"]["model"], "nova-3")
-        self.assertEqual(calls[0]["params"]["detect_language"], "true")
+        self.assertEqual(calls[0]["params"]["language"], "multi")
+        self.assertNotIn("detect_language", calls[0]["params"])
         self.assertEqual(calls[0]["headers"]["Authorization"], "Token dg-test-key")
 
         self.assertEqual(out_hi["text"], "नमस्ते जस्टडायल")

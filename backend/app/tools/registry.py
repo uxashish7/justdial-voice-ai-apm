@@ -108,7 +108,10 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec("verify_caller_pin",
              "Verify a phone caller's 4-digit PIN before modifying cart, placing orders, logging CRM leads, or creating support tickets.",
              _schema({
-                 "pin": {"type": "string", "description": "4-digit caller PIN spoken by the caller (demo PIN: 1234)."},
+                 "pin": {
+                     "type": "string",
+                     "description": "4-digit caller PIN spoken by the caller. Convert spoken English or Hindi number words (e.g. 'four zero three zero', 'चार शून्य तीन शून्य') to 4 ASCII digits.",
+                 },
              }, ["pin"]),
              H.verify_caller_pin, True),
 )
@@ -155,7 +158,7 @@ def dispatch(name: str, args: dict, session_id: str) -> dict:
     ):
         return {
             "auth_required": True,
-            "error": "Caller PIN required. Ask the caller for their 4-digit demo PIN (1234) and call verify_caller_pin first.",
+            "error": "Caller PIN required. Ask the caller for their 4-digit caller PIN (without guessing any example digits) and call verify_caller_pin first.",
         }
     kwargs = dict(args or {})
     try:

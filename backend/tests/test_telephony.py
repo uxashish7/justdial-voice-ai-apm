@@ -397,6 +397,27 @@ class TelephonyTests(unittest.TestCase):
         self.assertEqual(log["summary"]["gather_p50_ttfa_ms"], t0["latency"]["ttfa_ms"])
         self.assertEqual(log["summary"]["avg_prompt_tokens"], 680.0)
 
+    def test_spoken_hindi_english_pin_parsing_and_no_1234_leak(self) -> None:
+        from app.tools import registry as tools_registry
+
+        pin_spec = tools_registry._BY_NAME["verify_caller_pin"]
+        self.assertNotIn("1234", pin_spec.parameters["properties"]["pin"]["description"])
+
+        with patch.dict("os.environ", {"PHONE_DEMO_PIN": "4030"}):
+            blocked = tools_registry.dispatch("qualify_and_log_lead", {"caller_name": "Ashish"}, "tel-pin-word-1")
+            self.assertTrue(blocked.get("auth_required"))
+            self.assertNotIn("1234", blocked.get("error", ""))
+
+            bad = tools_registry.dispatch("verify_caller_pin", {"pin": "एक दो तीन चार"}, "tel-pin-word-1")
+            self.assertFalse(bad.get("verified"))
+            self.assertNotIn("1234", bad.get("error", ""))
+
+            ok_hi = tools_registry.dispatch("verify_caller_pin", {"pin": "चार शून्य तीन शून्य"}, "tel-pin-word-1")
+            self.assertTrue(ok_hi.get("verified"))
+
+            ok_en = tools_registry.dispatch("verify_caller_pin", {"pin": "four zero three zero"}, "tel-pin-word-2")
+            self.assertTrue(ok_en.get("verified"))
+
 
 if __name__ == "__main__":
     unittest.main()
