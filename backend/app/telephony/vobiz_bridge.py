@@ -447,12 +447,25 @@ _GATHER_LANG_MAP = {
 }
 
 
+def _is_hinglish_ctx(ctx: dict[str, Any]) -> bool:
+    preset = str(ctx.get("preset") or "").strip().lower()
+    asr_lang = str(ctx.get("asr_language") or "").strip().lower()
+    lang_style = str(ctx.get("lang_style") or "").strip().lower()
+    prompt = str(ctx.get("system_prompt") or "").strip().lower()
+    return (
+        preset == "hinglish"
+        or asr_lang.startswith("hi")
+        or lang_style == "hinglish"
+        or "hinglish" in prompt
+        or "devanagari" in prompt
+    )
+
+
 def _gather_lang(ctx: dict[str, Any]) -> str:
-    preset = str(ctx.get("preset") or "msme").lower()
     asr_lang = str(ctx.get("asr_language") or "").strip().lower()
     if asr_lang in _GATHER_LANG_MAP:
         return _GATHER_LANG_MAP[asr_lang]
-    if asr_lang.startswith("hi") or (not asr_lang and preset == "hinglish"):
+    if _is_hinglish_ctx(ctx):
         return "hi-IN"
     return "en-IN"
 
@@ -691,7 +704,7 @@ async def telephony_answer(request: Request) -> Response:
         gather_lang = _gather_lang(ctx)
         preset = str(ctx.get("preset") or "msme").lower()
 
-        if preset == "hinglish" or gather_lang == "hi-IN":
+        if _is_hinglish_ctx(ctx) or gather_lang == "hi-IN":
             greeting = (
                 "नमस्ते! Justdial Voice AI में आपका स्वागत है। "
                 "आप Justdial packages, KYC support, या verified local quotes के बारे में पूछ सकते हैं।"
@@ -920,6 +933,7 @@ async def telephony_poll(request: Request) -> Response:
 class InboundConfigBody(BaseModel):
     engine: str | None = None
     preset: str = "msme"
+    lang_style: str | None = None
     knowledge: str = "rag"
     model_key: str = "gemini-flash"
     voice: str | None = None
@@ -954,6 +968,7 @@ def _ctx_from_body(body: InboundConfigBody, request: Request | None = None) -> d
         "cartesia_key": (hdrs.get("x-cartesia-key") or "").strip(),
         "engine": engine,
         "preset": preset_key,
+        "lang_style": (body.lang_style or "").strip().lower() or None,
         "knowledge": body.knowledge,
         "model_key": body.model_key,
         "voice": body.voice or preset["voice"],

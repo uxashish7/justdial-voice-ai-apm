@@ -164,6 +164,7 @@ p { margin: 0 0 1rem; }
 .nav-links a { color: var(--slate); font-weight: 500; font-size: .95rem; padding: .5rem .8rem; border-radius: 9px; transition: background .15s ease, color .15s ease; }
 .nav-links a:hover { color: var(--ink); background: var(--bg-mute); }
 .nav-links a.active { color: var(--indigo); background: rgba(255,107,0,.1); }
+.nav-links a.nav-mobile-only { display: none; }
 .nav-cta { margin-left: auto; display: flex; gap: .6rem; align-items: center; }
 .nav-toggle {
   display: none; width: 40px; height: 40px; border-radius: 11px; border: 1px solid var(--line);
@@ -511,6 +512,7 @@ p { margin: 0 0 1rem; }
   .hero-visual { padding: 0; }
   .hero-float { position: static; margin-top: .7rem; animation: none; }
   .nav-cta .btn-ghost { display: none; }
+  .nav-links a.nav-mobile-only { display: block; }
   .cta-band { padding: 2.2rem 1.4rem; }
 }
 

@@ -10,6 +10,7 @@ const NAV_LINKS = [
   { href: "support.html", label: "Support" },
   { href: "about.html", label: "Company" },
   { href: "playground/voice.html", label: "Voice agent" },
+  { href: "playground/hotline.html", label: "Phone Hotline", cls: "nav-mobile-only" },
 ];
 
 // ---- Inline SVG icon set (stroke = currentColor) ----
@@ -122,9 +123,10 @@ const brandMark = (size = 34) =>
 
 // ---- Shared layout ----
 export function mountHeader(active = "") {
-  const links = NAV_LINKS.map(
-    (l) => `<a href="${l.href}" class="${l.label.toLowerCase() === active ? "active" : ""}">${l.label}</a>`
-  ).join("");
+  const links = NAV_LINKS.map((l) => {
+    const cls = [l.label.toLowerCase() === active ? "active" : "", l.cls || ""].filter(Boolean).join(" ");
+    return `<a href="${l.href}"${cls ? ` class="${cls}"` : ""}>${l.label}</a>`;
+  }).join("");
   const header = el("div", {
     class: "nav",
     html: `<div class="container nav-inner">

@@ -208,7 +208,7 @@ export function renderHome(catalog) {
     el("section", { class: "section" }, [
       el("div", { class: "container" }, [
         el("div", { class: "section-head reveal" }, [
-          el("div", { class: "eyebrow" }, "Popular apps"),
+          el("div", { class: "eyebrow" }, "Popular packages"),
           el("h2", {}, "Start with a flagship, add more anytime"),
         ]),
         featGrid,

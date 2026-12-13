@@ -153,16 +153,28 @@ class CascadedStreamSession:
         chunks = await self._send_play_audio(res.get("audio") or b"", on_first_chunk=on_first_chunk)
         return float(res.get("tts_ms") or 0.0), chunks
 
+    def _is_hinglish(self, preset_key: str, asr_lang: str) -> bool:
+        prompt = str(self.ctx.get("system_prompt") or "").lower()
+        return (
+            preset_key == "hinglish"
+            or asr_lang.startswith("hi")
+            or str(self.ctx.get("lang_style") or "").lower() == "hinglish"
+            or "hinglish" in prompt
+            or "devanagari" in prompt
+        )
+
     async def _play_greeting(self, preset_key: str, lang: str, voice: str | None) -> None:
         tts_prov, tts_key = self._pick_tts()
         if not tts_prov:
             return
-        if preset_key == "hinglish" or lang.startswith("hi"):
+        is_hi_mode = self._is_hinglish(preset_key, lang)
+        tts_lang = "hi" if is_hi_mode else "en"
+        if is_hi_mode:
             greeting = "नमस्ते! Justdial Voice AI में आपका स्वागत है। बताइए, मैं आपकी क्या मदद कर सकती हूँ?"
         else:
             greeting = "Namaste! Welcome to Justdial Voice AI. How can I help you today?"
         try:
-            await self._synth_and_stream(greeting, tts_prov, voice, tts_key, lang)
+            await self._synth_and_stream(greeting, tts_prov, voice, tts_key, tts_lang)
         except Exception:
             logger.exception("CascadedStream greeting TTS failed for %s", self.canon_sid)
 
@@ -185,7 +197,7 @@ class CascadedStreamSession:
         preset_key = str(self.ctx.get("preset") or "msme").lower()
         preset = self.presets.get(preset_key, self.presets["msme"])
         asr_lang = str(self.ctx.get("asr_language") or preset["asr_language"] or "en").strip().lower()
-        tts_lang = "hi" if (preset_key == "hinglish" or asr_lang.startswith("hi")) else "en"
+        tts_lang = "hi" if self._is_hinglish(preset_key, asr_lang) else "en"
         voice = str(self.ctx.get("voice") or preset["voice"])
 
         # 1. ASR (16 kHz mono PCM16 WAV wrapped in memory, bypasses ffmpeg subprocess)

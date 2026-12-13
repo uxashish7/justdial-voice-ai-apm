@@ -43,7 +43,7 @@ def cart_total(session_id: str) -> dict:
     if not v["items"]:
         return {"empty": True, "message": "The cart is empty."}
     return {"monthly_total": v["monthly_total"], "items": v["items"], "count": v["count"],
-            "message": f"Monthly total is {_money(v['monthly_total'])} across {len(v['items'])} app(s)."}
+            "message": f"Monthly total is {_money(v['monthly_total'])} across {len(v['items'])} package(s)."}
 
 
 # ---- 2. add to cart ----

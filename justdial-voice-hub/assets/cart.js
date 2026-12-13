@@ -123,7 +123,7 @@ function checkout() {
   const total = cartTotal(items);
   localStorage.removeItem(KEY);
   listEl.innerHTML = "";
-  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed</strong><span>${items.length} app(s), ₹${Number(total).toLocaleString("en-IN")}/mo. Order reference recorded for your Justdial account.</span></div></div>`;
+  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed</strong><span>${items.length} package(s), ₹${Number(total).toLocaleString("en-IN")}/mo. Order reference recorded for your Justdial account.</span></div></div>`;
   totalEl.textContent = "₹0";
   setBadge(0);
 }
@@ -133,7 +133,7 @@ function paint(items) {
   totalEl.textContent = `₹${cartTotal(items).toLocaleString("en-IN")}`;
   setBadge(cartCount(items));
   if (!items.length) {
-    listEl.innerHTML = `<div class="cart-empty">Your cart is empty. Add an app from any product or pricing page.</div>`;
+    listEl.innerHTML = `<div class="cart-empty">Your cart is empty. Add a package from any product or pricing page.</div>`;
     return;
   }
   if (statusEl) statusEl.innerHTML = "";

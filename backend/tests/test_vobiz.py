@@ -300,6 +300,76 @@ class VobizStreamTests(unittest.TestCase):
         rms = cascaded_stream._pcm_rms(b"\xb8\x0b" * 160)  # 3000 int16 amplitude
         self.assertAlmostEqual(rms, 3000.0, delta=0.5)
 
+    def test_cascaded_stream_hinglish_greeting_and_tts_lang_across_journeys(self) -> None:
+        from app.telephony import cascaded_stream
+
+        token = "vobiz-cascaded-hinglish-test"
+        vobiz_bridge._put_ctx(
+            token,
+            {
+                "engine": "cascaded_stream",
+                "preset": "msme",
+                "lang_style": "hinglish",
+                "asr_provider": "elevenlabs",
+                "tts_provider": "elevenlabs",
+                "asr_language": "auto",
+                "voice": "Monika (Indian)",
+                "system_prompt": (
+                    "You are Justdial's Merchant Growth Voice Advisor. "
+                    "Language & Reply Style: reply in natural conversational Hinglish using Devanagari script."
+                ),
+                "gemini_key": "gem-test",
+                "elevenlabs_key": "el-test",
+            },
+        )
+        silence_frame = base64.b64encode(b"\x00\x00" * 480).decode("ascii")
+        speech_frame = base64.b64encode(b"\xb8\x0b" * 480).decode("ascii")
+
+        async def fake_run_stream(req):
+            yield {"type": "delta", "text": "नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है।"}
+            yield {
+                "type": "done",
+                "latency": {"rag_ms": 10.0, "llm_ttft_ms": 120.0, "llm_total_ms": 200.0, "tool_ms": 0.0},
+                "meta": {"prompt_tokens": 600, "tool_calls": []},
+            }
+
+        synth_calls: list[tuple[str, dict]] = []
+
+        def fake_synth(text, **kwargs):
+            synth_calls.append((text, dict(kwargs)))
+            return {
+                "audio": b"\x01\x02" * 600,
+                "media_type": "audio/pcm;rate=24000",
+                "voice": kwargs.get("voice") or "Monika (Indian)",
+                "tts_ms": 50.0,
+            }
+
+        with patch.object(cascaded_stream.asr_service, "transcribe", return_value={"text": "JD Sixer Pack ka price bataiye", "asr_ms": 90.0}), \
+             patch.object(cascaded_stream, "run_stream", side_effect=fake_run_stream), \
+             patch.object(cascaded_stream.tts_service, "synthesize", side_effect=fake_synth), \
+             TestClient(app) as client:
+            with client.websocket_connect(f"/ws/vobiz?call_token={token}") as ws:
+                ws.send_json({"event": "start", "start": {"callId": "VOBIZ-CASC-HI", "streamId": "STR-HI"}})
+                greet_ev = ws.receive_json()
+                self.assertEqual(greet_ev["event"], "playAudio")
+                time.sleep(0.05)
+                ws.send_json({"event": "media", "media": {"payload": silence_frame}})
+                for _ in range(10):
+                    ws.send_json({"event": "media", "media": {"payload": speech_frame}})
+                ws.send_json({"event": "stop"})
+                for _ in range(8):
+                    try:
+                        ws.receive_json()
+                    except Exception:
+                        break
+
+        self.assertGreaterEqual(len(synth_calls), 2)
+        greet_text, greet_kw = synth_calls[0]
+        self.assertIn("नमस्ते! Justdial Voice AI में आपका स्वागत है", greet_text)
+        self.assertEqual(greet_kw["language"], "hi")
+        for _, turn_kw in synth_calls[1:]:
+            self.assertEqual(turn_kw["language"], "hi")
+
 
 if __name__ == "__main__":
     unittest.main()

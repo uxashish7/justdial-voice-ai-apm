@@ -153,6 +153,7 @@ function currentPayload(withNumber = false) {
   const payload = {
     engine: state.engine,
     preset: state.preset,
+    lang_style: state.langStyle,
     knowledge: state.knowledge,
     model_key: $("model").value || "gemini-flash",
     voice: state.engine === "cascaded_stream" ? ($("voice").value || "Monika (Indian)") : "Monika (Indian)",

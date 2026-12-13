@@ -20,10 +20,10 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
    - Reskinned Justdial Business & Voice AI Hub (`index.html`, `products.html`, `product.html`, `pricing.html`, `support.html`, `about.html`) driven by `data/catalog.json` (18 Justdial MSME & Voice AI packages across 5 categories, in INR `₹`).
    - Support page CTA (`support.html`) and embedded **"Ask Justdial Voice AI"** widget (`assets/widget.js`) supporting text + live mic VAD endpointing, barge-in interruption, starter prompts, and real-time sync with the site's shopping cart (`assets/cart.js`).
 2. **Voice LLM PM Workbench (playground/, symlinked at justdial-voice-hub/playground):**
-   - **Playground (playground.html):** Batch vs. Streaming comparison, 4 one-click Justdial Persona Presets (*MSME Growth & Smart Assist*, *Support Phase 3 & KYC*, *JD Genie Quote Concierge*, *Hinglish Tier II/III Voice*), RAG vs. RAG-less vs. None toggle, top-k & rerank controls, tool toggles, context/token inspector, ₹ unit-economics telemetry, live Leads & Tickets CRM/Support panel, and per-stage latency bars.
-   - **Live Voice (voice.html):** Cascaded mic → VAD → ASR → LLM → TTS loop with echo-aware barge-in, Gemini Live Speech-to-Speech (`/ws/live`), and per-stage Time-to-First-Audio (TTFA) pie chart.
-   - **Phone Hotline (hotline.html):** Dedicated Vobiz India `+91` telephony console with per-call switching between **Live S2S (Gemini Live)** and **Cascaded Stream** (zero-transcode `24 kHz` PCM `<Stream>` WebSocket + `<Gather>` webhook fallback), Engine A/B p50 TTFA comparison, 7-slice TTFA pie chart, inbound profile override, JSON call trace export, and `verify_caller_pin` auth gate.
-   - **RAG Explorer (rag.html):** Interactive 2D PCA + KMeans cluster scatter plot over `215` indexed chunks with live query projection and retrieved-chunk connectors.
+   - **Playground (playground.html):** Batch vs. Streaming comparison, **3 Justdial Journeys** (*Consumer Discovery*, *Merchant Growth*, *Merchant Activation & Support*) + **`English | Hinglish` switch**, Journey-scoped **Quick SKU/Service Launcher**, RAG vs. RAG-less vs. None toggle, top-k & rerank controls, collapsed Prompt/Tool accordions, context/token inspector, ₹ unit-economics telemetry (**Selected SKU MRR** & **% of MRR**), live Leads & Tickets CRM/Support panel, and per-stage latency bars.
+   - **Live Voice (voice.html):** 3 Justdial Journeys + `English | Hinglish` switch, Cascaded mic → VAD → ASR → LLM → TTS loop with echo-aware barge-in, Gemini Live Speech-to-Speech (`/ws/live`), and per-stage Time-to-First-Audio (TTFA) pie chart.
+   - **Phone Hotline (hotline.html):** Dedicated Vobiz India `+91` telephony console with 3 Journeys + `English | Hinglish` switch, per-call switching between **Live S2S (Gemini Live)** and **Cascaded Stream** (zero-transcode `24 kHz` PCM `<Stream>` WebSocket + `<Gather>` webhook fallback), Engine A/B p50 TTFA comparison, 7-slice TTFA pie chart, inbound profile override, JSON call trace export, and `verify_caller_pin` auth gate.
+   - **RAG Explorer (rag.html):** Interactive 2D PCA + KMeans cluster scatter plot over `215` indexed chunks with live query projection, retrieved-chunk connectors, shared `API keys` modal, and a Journey-scoped **Quick Launcher** (`GET /evals/matrix`).
 3. **FastAPI Backend (backend/):**
    - **LLM Orchestrator (app/llm/):** Supports Gemini (`gemini-3.5-flash-lite`, `gemini-3.1-pro-preview`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) with verbatim + summarized conversation memory and native tool calling.
    - **Tool Registry (app/tools/):** **15** deterministic tools across cart, pricing, annual savings, sorting, product resolution, verified JD Genie quote lookup, lead qualification, support ticketing (`JD-` / `JD-LD-` / `JD-TKT-` IDs), and PIN-gated phone authorization (`verify_caller_pin` with Hindi/English spoken PIN parsing).
@@ -34,7 +34,8 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
 ## Evaluation, Benchmarks & Tests
 
 - **Benchmark Report:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 16-case RAG vs. RAG-less eval (`evals/run_eval.py`), `_QUERY_CACHE` speedup, Gemini Live `/ws/live` spoken PCM probes, and multi-provider ASR/TTS comparisons.
-- **Unit Test Suite:** `27` unit tests across `backend/tests/` (`test_providers.py`, `test_speech_normalization.py`, `test_telephony.py`, `test_vobiz.py`).
+- **28-Case Product & Service Matrix:** `backend/evals/matrix_cases.json` (served at `GET /evals/matrix` and runnable via `backend/evals/run_matrix.py`) benchmarking all `18` catalog SKUs across `5` families plus `10` operational services on unit economics (`% of MRR`), tool accuracy, and RAG grounding.
+- **Unit Test Suite:** `37` unit tests across `5` files in `backend/tests/` (`test_matrix.py`, `test_providers.py`, `test_speech_normalization.py`, `test_telephony.py`, `test_vobiz.py`).
 
 ## Justdial Knowledge & Catalog Highlights
 
