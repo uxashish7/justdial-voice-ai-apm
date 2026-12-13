@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Justdial Voice LLM PM Workbench — RAG Explorer</title>
   <link rel="icon" href="../assets/favicon.svg" />
-  <link rel="stylesheet" href="playground.css" />
+  <link rel="stylesheet" href="playground.css?v=3" />
   <script src="runtime-config.js"></script>
-  <link rel="stylesheet" href="rag.css" />
+  <link rel="stylesheet" href="rag.css?v=3" />
 </head>
 <body>
   <header class="pg-top">
@@ -15,9 +15,11 @@
     <div class="top-right">
       <span id="ragInfo" class="pill pill-muted">loading...</span>
       <a class="btn btn-ghost" href="../index.html">&#8592; Justdial Business Hub</a>
+      <button id="settingsBtn" type="button" class="btn btn-ghost">API keys</button>
       <a class="btn btn-ghost" href="playground.html">Playground</a>
       <a class="btn btn-ghost" href="voice.html">Live Voice</a>
       <a class="btn btn-ghost" href="hotline.html">Phone Hotline</a>
+      <a class="btn btn-ghost btn-active" href="rag.html" aria-current="page">RAG Explorer</a>
     </div>
   </header>
 
@@ -29,11 +31,31 @@
         <label class="inline"><input id="rerank" type="checkbox" /> rerank</label>
         <button id="run" class="btn btn-primary">Run query</button>
       </div>
-      <div class="sample-prompts" style="justify-content:flex-start;margin:0 0 12px">
-        <button type="button" class="sample-chip">What are the 6 capabilities in the JD Sixer Pack?</button>
-        <button type="button" class="sample-chip">What documents are accepted for Instant KYC and Support Phase 3?</button>
-        <button type="button" class="sample-chip">Find verified solar-panel dealers or spine specialists with quotes</button>
-        <button type="button" class="sample-chip">Add JD Sixer Pack to cart and calculate annual savings</button>
+      <div id="ragLauncher" class="rag-launcher">
+        <div class="rag-launcher-controls">
+          <label class="rag-lfield rag-ljourney-wrap">
+            <span>Journey</span>
+            <select id="ragJourney">
+              <option value="all">All (28)</option>
+              <option value="consumer">1. Consumer Discovery (4)</option>
+              <option value="merchant">2. Merchant Growth (18 SKUs)</option>
+              <option value="support">3. Support &amp; Trust (6)</option>
+            </select>
+          </label>
+          <label id="ragFamilyWrap" class="rag-lfield rag-lfamily-wrap" hidden>
+            <span>Product Family</span>
+            <select id="ragFamily">
+              <option value="all">All 5 Families (18 SKUs)</option>
+            </select>
+          </label>
+          <label class="rag-lfield rag-litem-wrap">
+            <span id="ragItemLabel">Product / Service (28)</span>
+            <select id="ragItem">
+              <option value="">Select any SKU or Service (28)...</option>
+            </select>
+          </label>
+        </div>
+        <div id="ragExpectedPill" class="rag-expected-pill" hidden></div>
       </div>
       <canvas id="plot"></canvas>
       <div id="legend" class="legend"></div>
@@ -53,6 +75,21 @@
     </aside>
   </main>
 
-  <script type="module" src="rag.js"></script>
+  <dialog id="settings" class="settings">
+    <form method="dialog">
+      <h2>API keys</h2>
+      <p class="hint">Stored only in this browser's localStorage (shared with Playground) and sent per request.</p>
+      <p class="hint">Gemini or OpenAI key is required to embed queries or rebuild the RAG vector index.</p>
+      <label class="field"><span>OpenAI API key</span><input id="k_openai" type="password" placeholder="sk-..." /></label>
+      <label class="field"><span>Gemini API key</span><input id="k_gemini" type="password" placeholder="AIza..." /></label>
+      <label class="field"><span>Backend URL</span><input id="apiBase" type="text" placeholder="http://127.0.0.1:8100" /></label>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn btn-ghost">Close</button>
+        <button id="saveKeys" value="save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="rag.js?v=3"></script>
 </body>
 </html>

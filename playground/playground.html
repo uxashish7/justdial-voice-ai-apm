@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Justdial Voice LLM PM Workbench — Playground</title>
   <link rel="icon" href="../assets/favicon.svg" />
-  <link rel="stylesheet" href="playground.css?v=2" />
+  <link rel="stylesheet" href="playground.css?v=3" />
   <script src="runtime-config.js"></script>
 </head>
 <body>
@@ -48,7 +48,7 @@
       <div class="field">
         <span>Voice / Reply Style</span>
         <div class="seg" id="langStyle">
-          <button type="button" data-v="en" class="active">English</button>
+          <button type="button" data-v="english" class="active">English</button>
           <button type="button" data-v="hinglish">Hinglish (Tier II/III)</button>
         </div>
       </div>
@@ -139,102 +139,41 @@
       </div>
     </aside>
 
-    <!-- Center: Interactive Chat OR Integrated Test Matrix (28) -->
+    <!-- Center: Interactive Chat -->
     <section class="panel chat center-panel">
-      <div class="center-tabs-bar">
-        <div class="seg" id="centerViewTabs">
-          <button type="button" data-view="chat" class="active">Interactive Chat</button>
-          <button type="button" data-view="matrix">Test Matrix (<span id="matrixTabCount">28</span>)</button>
-        </div>
-        <span id="centerModeHint" class="hint">Single-turn &amp; multi-turn evaluation with Right Sidebar telemetry</span>
-      </div>
-
       <div id="keyBanner" class="key-banner" hidden>
         <span><strong>BYO-Key Mode:</strong> This backend has no server API keys set. Paste your Gemini (and optional ElevenLabs) key in Settings to run turns.</span>
         <button id="bannerKeysBtn" type="button" class="btn btn-primary">Open API keys</button>
       </div>
 
-      <!-- View 1: Interactive Chat -->
-      <div id="chatView" class="view-pane">
-        <div id="skuLauncher" class="sku-launcher">
-          <div class="launcher-controls">
-            <label id="launcherGroupWrap" class="launcher-field launcher-group-wrap">
-              <span>Product Family</span>
-              <select id="launcherGroup">
-                <option value="all">All 5 Families (18 SKUs)</option>
-              </select>
-            </label>
-            <label class="launcher-field launcher-item-wrap">
-              <span id="launcherItemLabel">Product SKU (18)</span>
-              <select id="launcherItem">
-                <option value="">Select any SKU...</option>
-              </select>
-            </label>
-          </div>
-          <div id="activeCasePill" class="active-case-pill" hidden></div>
+      <div id="skuLauncher" class="sku-launcher">
+        <div class="launcher-controls">
+          <label id="launcherGroupWrap" class="launcher-field launcher-group-wrap">
+            <span>Product Family</span>
+            <select id="launcherGroup">
+              <option value="all">All 5 Families (18 SKUs)</option>
+            </select>
+          </label>
+          <label class="launcher-field launcher-item-wrap">
+            <span id="launcherItemLabel">Product SKU (18)</span>
+            <select id="launcherItem">
+              <option value="">Select any SKU...</option>
+            </select>
+          </label>
         </div>
-
-        <div id="messages" class="messages">
-          <div class="msg msg-system">Select a Justdial Journey on the left or pick any Product SKU / Service above to test tool calls and unit economics.</div>
-        </div>
-        <form id="composer" class="composer">
-          <input id="input" type="text" autocomplete="off" placeholder="Type a message or pick an item from Product / Service launcher..." />
-          <button class="btn btn-primary" type="submit">Send</button>
-        </form>
+        <div id="activeCasePill" class="active-case-pill" hidden></div>
       </div>
 
-      <!-- View 2: Integrated Test Matrix (28) -->
-      <div id="matrixView" class="view-pane" hidden>
-        <div class="matrix-toolbar">
-          <div class="seg" id="mJourneyFilter">
-            <button type="button" data-j="all" class="active">All (28)</button>
-            <button type="button" data-j="consumer">Consumer (4)</button>
-            <button type="button" data-j="merchant">Merchant (18 SKUs)</button>
-            <button type="button" data-j="support">Support (6)</button>
-          </div>
-          <select id="mFamilyFilter" aria-label="Filter by product family">
-            <option value="all">All 5 Families</option>
-          </select>
-          <div class="matrix-actions">
-            <button id="mRunAllBtn" type="button" class="btn btn-primary">Run Visible</button>
-            <button id="mStopBtn" type="button" class="btn btn-ghost" hidden>Stop</button>
-            <button id="mExportCsvBtn" type="button" class="btn btn-ghost">Export CSV</button>
-            <button id="mExportJsonBtn" type="button" class="btn btn-ghost">Export JSON</button>
-          </div>
-        </div>
-
-        <div id="mSummaryBar" class="matrix-summary">
-          <span>Visible: <b id="mSumVisible">0</b></span>
-          <span>Completed: <b id="mSumDone">0</b></span>
-          <span>Passed: <b id="mSumPass">-</b></span>
-          <span>p50 Latency: <b id="mSumLat">-</b></span>
-          <span>Avg Cost: <b id="mSumCost">-</b></span>
-          <span id="mRunState" class="hint">Uses live left-sidebar Model, Knowledge, Top-K &amp; Tools (1.5s pacing).</span>
-        </div>
-
-        <div class="matrix-table-wrap">
-          <table class="matrix-table">
-            <thead>
-              <tr>
-                <th>Item &amp; Journey</th>
-                <th>Type</th>
-                <th>MRR (₹)</th>
-                <th>Model</th>
-                <th>Tool Used</th>
-                <th>Unit Economics<br/><small style="font-weight:400;text-transform:none">(₹/turn · ₹/1k · % MRR)</small></th>
-                <th>Latency &amp; Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="matrixBody">
-              <tr><td colspan="8" class="empty-row">Loading 28-case matrix from /evals/matrix...</td></tr>
-            </tbody>
-          </table>
-        </div>
+      <div id="messages" class="messages">
+        <div class="msg msg-system">Select a Justdial Journey on the left or pick any Product SKU / Service above to test tool calls and unit economics.</div>
       </div>
+      <form id="composer" class="composer">
+        <input id="input" type="text" autocomplete="off" placeholder="Type a message or pick an item from Product / Service launcher..." />
+        <button class="btn btn-primary" type="submit">Send</button>
+      </form>
     </section>
 
-    <!-- Latency (hidden cleanly when Test Matrix is active) -->
+    <!-- Latency -->
     <aside id="latencyPanel" class="panel latency">
       <h2>Latency</h2>
       <div class="lat-total"><span id="latTotal">0</span><small>ms total</small></div>
@@ -291,6 +230,6 @@
     <div id="ctxBody" class="ctx-body"></div>
   </dialog>
 
-  <script type="module" src="playground.js?v=2"></script>
+  <script type="module" src="playground.js?v=3"></script>
 </body>
 </html>

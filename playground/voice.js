@@ -7,7 +7,16 @@ const LS_BASE = "jd_pg_base";
 if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
   localStorage.setItem(LS_BASE, window.JD_API_BASE);
 }
-let BASE = localStorage.getItem(LS_BASE) || window.JD_API_BASE || "http://localhost:8100";
+const DEFAULT_BASE = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
+  ? "http://127.0.0.1:8100"
+  : (window.JD_API_BASE || "https://justdial-voice-api-production.up.railway.app");
+if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
+  localStorage.setItem(LS_BASE, window.JD_API_BASE);
+}
+const storedBase = localStorage.getItem(LS_BASE);
+let BASE = (storedBase === "http://localhost:8100" && (location.hostname === "localhost" || location.hostname === "127.0.0.1"))
+  ? DEFAULT_BASE
+  : (storedBase || DEFAULT_BASE);
 const $ = (id) => document.getElementById(id);
 
 const PIE = {
@@ -39,6 +48,8 @@ const state = {
   liveSources: [], liveNextTime: 0, lastLocalVoiceTs: 0, liveFirstAudioAt: 0,
   liveFirstPlayDelayMs: 0, liveTurnTools: [], liveTurnToolMs: 0,
   liveUserBubble: null, liveAgentBubble: null,
+  activePreset: "msme",
+  langStyle: "english",
 };
 
 // Barge-in: a double-talk detector. We play TTS through Web Audio so we can
@@ -938,6 +949,8 @@ const MSME_TOOLS = [
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
   "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
 ];
+const HINGLISH_LAYER =
+  " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
 const PERSONA_PRESETS = {
   msme: {
     knowledge: "rag",
@@ -963,46 +976,69 @@ const PERSONA_PRESETS = {
     asr_language: "en",
     prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Always call lookup_verified_quotes for verified local listings, ratings, badges, response times, and INR quote ranges, and before calling qualify_and_log_lead when the user wants a callback or shares a requirement with city/budget, make sure you have their real name (ask briefly if not provided yet). Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
   },
-  hinglish: {
-    knowledge: "rag",
-    top_k: 4,
-    tools_enabled: true,
-    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
-    asr: "elevenlabs",
-    asr_language: "auto",
-    tts: "elevenlabs",
-    voice: "Monika (Indian)",
-    prompt: "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand Hindi and Hinglish queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\" Keep replies to 2–3 short spoken sentences with no markdown formatting. Use lookup_verified_quotes for local business quotes, product_info or savings_annual_vs_monthly for Justdial MSME plans, and before calling qualify_and_log_lead when a caller shares their requirement and city, make sure you have their real name (ask briefly if not provided yet).",
-  },
 };
+function effectivePrompt(presetKey) {
+  const p = PERSONA_PRESETS[presetKey] || PERSONA_PRESETS.msme;
+  return state.langStyle === "hinglish" ? `${p.prompt}${HINGLISH_LAYER}` : p.prompt;
+}
 function setActivePresetBtn(key) {
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.preset === key)
   );
 }
+function setLangStyleUI(style) {
+  state.langStyle = style === "hinglish" ? "hinglish" : "english";
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.langStyle)
+  );
+}
+function applyHinglishAudioDefaults() {
+  if ([...$("asr").options].some((o) => o.value === "elevenlabs")) {
+    $("asr").value = "elevenlabs";
+    updateAsrHint();
+    if (state.on && state.engine === "cascaded") { stopBrowserASR(); resumeListening(); }
+  }
+  if ([...$("asrLang").options].some((o) => o.value === "auto")) {
+    $("asrLang").value = "auto";
+  }
+  if ([...$("tts").options].some((o) => o.value === "elevenlabs")) {
+    $("tts").value = "elevenlabs";
+  }
+  if (state.engine === "cascaded") syncVoices("Monika (Indian)");
+}
+function setLangStyle(style, save = true) {
+  setLangStyleUI(style);
+  if (state.langStyle === "hinglish") {
+    applyHinglishAudioDefaults();
+  } else {
+    const p = PERSONA_PRESETS[state.activePreset] || PERSONA_PRESETS.msme;
+    if (p.asr_language && [...$("asrLang").options].some((o) => o.value === p.asr_language)) {
+      $("asrLang").value = p.asr_language;
+    }
+  }
+  if (save) persistConfig(state.activePreset);
+  updateTtsHint();
+  if (state.on && state.engine === "live") {
+    stopLive("reconnecting with reply style...");
+    startLive();
+  }
+}
 function applyPreset(key, save = true) {
+  if (key === "hinglish") {
+    setLangStyleUI("hinglish");
+    key = "genie";
+  }
   const p = PERSONA_PRESETS[key];
   if (!p) return;
+  state.activePreset = key;
   document.querySelectorAll("#knowledge button").forEach((b) =>
     b.classList.toggle("active", b.dataset.v === p.knowledge)
   );
   $("toolsEnabled").checked = p.tools_enabled;
-  const prev = loadSavedCfg();
-  if (p.asr && [...$("asr").options].some((o) => o.value === p.asr)) {
-    $("asr").value = p.asr;
-    updateAsrHint();
-    if (state.on && state.engine === "cascaded") { stopBrowserASR(); resumeListening(); }
-  }
-  if (p.asr_language && [...$("asrLang").options].some((o) => o.value === p.asr_language)) {
+  if (state.langStyle === "hinglish") {
+    applyHinglishAudioDefaults();
+  } else if (p.asr_language && [...$("asrLang").options].some((o) => o.value === p.asr_language)) {
     $("asrLang").value = p.asr_language;
-  }
-  if (p.tts && [...$("tts").options].some((o) => o.value === p.tts)) {
-    $("tts").value = p.tts;
-  }
-  if (p.voice) {
-    if (state.engine === "cascaded") syncVoices(p.voice);
-  } else if (prev.preset_id === "hinglish" && key !== "hinglish") {
-    if (state.engine === "cascaded") syncVoices("Monika (Indian)");
   }
   setActivePresetBtn(key);
   if (save) persistConfig(key);
@@ -1027,21 +1063,26 @@ function applySavedControls() {
   if (saved.barge) $("barge").value = saved.barge;
   if (saved.endpoint) { $("endpoint").value = saved.endpoint; $("epVal").textContent = saved.endpoint; }
   if (saved.buffer != null) { $("buffer").value = saved.buffer; $("bufVal").textContent = saved.buffer; }
-  const matched = saved.preset_id && PERSONA_PRESETS[saved.preset_id]
-    ? saved.preset_id
+  const legacyIsHi = saved.lang_style === "hinglish" || saved.preset_id === "hinglish" || saved.asr_language === "auto";
+  setLangStyleUI(legacyIsHi ? "hinglish" : "english");
+  const rawKey = saved.preset_id === "hinglish" ? "genie" : saved.preset_id;
+  const matched = rawKey && PERSONA_PRESETS[rawKey]
+    ? rawKey
     : Object.keys(PERSONA_PRESETS).find((k) => PERSONA_PRESETS[k].prompt === saved.system_prompt);
-  setActivePresetBtn(matched || "");
+  state.activePreset = matched || "msme";
+  setActivePresetBtn(state.activePreset);
 }
 function persistConfig(presetKey = null) {
   const know = document.querySelector("#knowledge .active")?.dataset.v || "rag";
   const toolsOn = $("toolsEnabled").checked;
   const prev = loadSavedCfg();
-  const preset = typeof presetKey === "string" && PERSONA_PRESETS[presetKey] ? PERSONA_PRESETS[presetKey] : null;
+  const activeKey = (typeof presetKey === "string" && PERSONA_PRESETS[presetKey]) ? presetKey : state.activePreset;
+  const preset = PERSONA_PRESETS[activeKey] || PERSONA_PRESETS.msme;
+  const isHi = state.langStyle === "hinglish";
   let enabled = [];
   if (toolsOn) {
     if (preset) enabled = preset.enabled_tools;
     else if (Array.isArray(prev.enabled_tools) && prev.enabled_tools.length) enabled = prev.enabled_tools;
-    else if (prev.preset_id && PERSONA_PRESETS[prev.preset_id]) enabled = PERSONA_PRESETS[prev.preset_id].enabled_tools;
     else enabled = null;
   }
   const next = {
@@ -1049,21 +1090,22 @@ function persistConfig(presetKey = null) {
     model_key: $("model").value || prev.model_key || "gemini-flash",
     knowledge: know,
     top_k: preset ? preset.top_k : (prev.top_k || 4),
-    system_prompt: preset ? preset.prompt : (prev.system_prompt || null),
+    system_prompt: effectivePrompt(activeKey),
     tools_enabled: toolsOn,
     enabled_tools: enabled,
-    asr: (preset && preset.asr) || $("asr").value || prev.asr || "elevenlabs",
-    asr_language: (preset && preset.asr_language) || $("asrLang").value || prev.asr_language || "en",
-    tts: (preset && preset.tts) || $("tts").value || prev.tts || "elevenlabs",
+    preset_id: activeKey,
+    lang_style: isHi ? "hinglish" : "english",
+    asr: $("asr").value || (isHi ? "elevenlabs" : (prev.asr || "elevenlabs")),
+    asr_language: $("asrLang").value || (isHi ? "auto" : (prev.asr_language || "en")),
+    tts: $("tts").value || (isHi ? "elevenlabs" : (prev.tts || "elevenlabs")),
     voice: state.engine === "live"
       ? (prev.voice || "Monika (Indian)")
-      : ((preset && preset.voice) || (prev.preset_id === "hinglish" && preset && presetKey !== "hinglish" ? "Monika (Indian)" : ($("voice").value || prev.voice || "Monika (Indian)"))),
+      : ($("voice").value || (isHi ? "Monika (Indian)" : (prev.voice && prev.voice !== "Sarah" ? prev.voice : "Monika (Indian)"))),
     engine: state.engine,
     live_voice: state.engine === "live" ? ($("voice").value || prev.live_voice || "Aoede") : (prev.live_voice || "Aoede"),
     endpoint: Number($("endpoint").value), buffer: Number($("buffer").value),
     barge: $("barge").value,
   };
-  if (preset) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
 }
 
@@ -1077,8 +1119,7 @@ function updateTtsHint() {
   if (!el) return;
   const tts = $("tts")?.value || "";
   const lang = $("asrLang")?.value || "en";
-  const activePreset = document.querySelector("#presetsBar .preset-btn.active")?.dataset.preset || "";
-  const show = state.engine === "cascaded" && tts === "deepgram" && (lang === "hi" || lang === "auto" || activePreset === "hinglish");
+  const show = state.engine === "cascaded" && tts === "deepgram" && (lang === "hi" || lang === "auto" || state.langStyle === "hinglish");
   el.textContent = show
     ? "Tip: Deepgram Aura-2 is English-focused (~4.6s on Hindi). For Hindi/Hinglish, use ElevenLabs Flash (~380ms) or Cartesia Sonic-3 (~780ms)."
     : "";
@@ -1124,20 +1165,22 @@ function initSettings() {
 const CFG_V2_FLAG = "jd_cfg_v2_migrated";
 function migrateSavedCfg() {
   try {
-    if (localStorage.getItem(CFG_V2_FLAG) === "3") return;
+    if (localStorage.getItem(CFG_V2_FLAG) === "4") return;
     const raw = localStorage.getItem(CFG_KEY);
     if (raw) {
       const cfg = JSON.parse(raw);
       if (cfg && typeof cfg === "object") {
         let changed = false;
         if (Number(cfg.endpoint) === 600 || Number(cfg.endpoint) === 700) { cfg.endpoint = 450; changed = true; }
-        const isHinglish = cfg.preset_id === "hinglish" || cfg.voice === "Monika (Indian)" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"));
+        const isHinglish = cfg.lang_style === "hinglish" || cfg.preset_id === "hinglish" || cfg.voice === "Monika (Indian)" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"));
         if (isHinglish && cfg.asr === "gemini") { cfg.asr = "elevenlabs"; changed = true; }
         if ((cfg.tts || "elevenlabs") === "elevenlabs" && cfg.voice === "Sarah") { cfg.voice = "Monika (Indian)"; changed = true; }
+        if (cfg.preset_id === "hinglish") { cfg.preset_id = "genie"; cfg.lang_style = "hinglish"; changed = true; }
+        if (!cfg.lang_style) { cfg.lang_style = isHinglish && (cfg.asr_language === "auto" || (typeof cfg.system_prompt === "string" && cfg.system_prompt.includes("Hinglish"))) ? "hinglish" : "english"; changed = true; }
         if (changed) localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
       }
     }
-    localStorage.setItem(CFG_V2_FLAG, "3");
+    localStorage.setItem(CFG_V2_FLAG, "4");
   } catch {}
 }
 
@@ -1148,7 +1191,7 @@ function init() {
   $("buffer").addEventListener("input", (e) => $("bufVal").textContent = e.target.value);
   document.querySelectorAll("#mode button").forEach((b) =>
     b.addEventListener("click", () => { document.querySelectorAll("#mode button").forEach((x) => x.classList.remove("active")); b.classList.add("active"); state.mode = b.dataset.v; }));
-  $("tts").addEventListener("change", () => syncVoices());
+  $("tts").addEventListener("change", () => { syncVoices(); updateTtsHint(); });
   $("asrLang").addEventListener("change", () => updateTtsHint());
   $("asr").addEventListener("change", () => { updateAsrHint(); if (state.on) { stopBrowserASR(); resumeListening(); } });
   document.querySelectorAll("#knowledge button").forEach((b) =>
@@ -1158,6 +1201,9 @@ function init() {
   );
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
     b.addEventListener("click", () => applyPreset(b.dataset.preset, true))
+  );
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.addEventListener("click", () => setLangStyle(b.dataset.v, true))
   );
   applySavedControls();
   initSettings();

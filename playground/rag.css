@@ -4,10 +4,43 @@
 }
 @media (max-width: 1000px) { .rag-grid { grid-template-columns: 1fr; } }
 
-.rag-querybar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+.rag-querybar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
 .rag-querybar input[type=text] { flex: 1; min-width: 220px; }
+.rag-querybar input.input-flash {
+  border-color: var(--brand-2);
+  box-shadow: 0 0 0 3px rgba(255, 107, 0, .28);
+  transition: box-shadow .25s ease, border-color .25s ease;
+}
 .rag-querybar .inline { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
-.rag-querybar input[type=number] { width: 56px; }
+.rag-querybar input[type=number] {
+  width: 60px; background: var(--panel-2); border: 1px solid var(--line);
+  color: var(--ink); border-radius: 8px; padding: 6px 8px; font: inherit;
+}
+
+.rag-launcher {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 9px 10px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 7px;
+}
+.rag-launcher-controls { display: flex; gap: 10px; flex-wrap: nowrap; align-items: flex-end; min-width: 0; }
+.rag-lfield { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rag-lfield[hidden] { display: none; }
+.rag-lfield span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.rag-lfield select { width: 100%; min-width: 0; padding: 6px 8px; font-size: 12.5px; }
+.rag-ljourney-wrap { flex: 0 0 28%; min-width: 0; }
+.rag-lfamily-wrap { flex: 0 0 28%; min-width: 0; }
+.rag-litem-wrap { flex: 1 1 0%; min-width: 0; }
+@media (max-width: 780px) {
+  .rag-launcher-controls { flex-wrap: wrap; }
+  .rag-ljourney-wrap, .rag-lfamily-wrap, .rag-litem-wrap { flex: 1 1 100%; }
+}
+.rag-expected-pill {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  font-size: 12px; color: #fed7aa; background: rgba(232, 93, 4, .12);
+  border: 1px solid rgba(255, 107, 0, .35); border-radius: 8px; padding: 5px 9px;
+}
+.rag-expected-pill[hidden] { display: none; }
+.rag-expected-pill b { color: #fff; }
+.rag-expected-pill code { font-family: ui-monospace, monospace; font-size: 11px; color: #ff9e44; }
 
 #plot { width: 100%; height: 560px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; display: block; cursor: crosshair; }
 .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--muted); }

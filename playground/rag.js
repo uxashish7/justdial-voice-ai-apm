@@ -3,22 +3,37 @@
 
 const LS_KEYS = "jd_pg_keys";
 const LS_BASE = "jd_pg_base";
-if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
+const IS_LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const DEFAULT_BASE = IS_LOCAL
+  ? "http://127.0.0.1:8100"
+  : (window.JD_API_BASE || "https://justdial-voice-api-production.up.railway.app");
+if (!IS_LOCAL && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
   localStorage.setItem(LS_BASE, window.JD_API_BASE);
 }
-const BASE = localStorage.getItem(LS_BASE) || window.JD_API_BASE || "http://localhost:8100";
+const storedBase = localStorage.getItem(LS_BASE);
+const initialBase = (IS_LOCAL && (!storedBase || storedBase === window.JD_API_BASE)) ? DEFAULT_BASE : (storedBase || DEFAULT_BASE);
 
 const PALETTE = ["#FF6B00", "#0A4DA2", "#2ea043", "#d29922", "#f85149", "#3fb0c9", "#e06aa8", "#b0b54a"];
 const $ = (id) => document.getElementById(id);
+
+function loadKeys() {
+  try { return JSON.parse(localStorage.getItem(LS_KEYS) || "{}"); } catch { return {}; }
+}
+
+const state = {
+  base: initialBase,
+  keys: loadKeys(),
+  matrixCases: [],
+  matrixFamilies: [],
+  activeCase: null,
+};
 
 const view = { points: [], bounds: null, retrieved: new Set(), queryPoint: null, dpr: 1, labels: [] };
 
 function authHeaders() {
   const h = { "Content-Type": "application/json" };
-  let keys = {};
-  try { keys = JSON.parse(localStorage.getItem(LS_KEYS) || "{}"); } catch {}
-  if (keys.openai) h["X-OpenAI-Key"] = keys.openai;
-  if (keys.gemini) h["X-Gemini-Key"] = keys.gemini;
+  if (state.keys.openai) h["X-OpenAI-Key"] = state.keys.openai;
+  if (state.keys.gemini) h["X-Gemini-Key"] = state.keys.gemini;
   return h;
 }
 
@@ -92,7 +107,7 @@ function draw() {
 
 async function loadViz() {
   try {
-    const r = await fetch(BASE + "/rag/visualization");
+    const r = await fetch(state.base + "/rag/visualization");
     const d = await r.json();
     if (d.error) { $("ragInfo").className = "pill pill-bad"; $("ragInfo").textContent = "index not built"; $("buildHint").textContent = d.error; return; }
     view.points = d.points;
@@ -125,7 +140,7 @@ async function runQuery() {
   if (!q) return;
   $("run").disabled = true; $("results").innerHTML = "<em>retrieving...</em>";
   try {
-    const r = await fetch(BASE + "/rag/query", {
+    const r = await fetch(state.base + "/rag/query", {
       method: "POST", headers: authHeaders(),
       body: JSON.stringify({ query: q, top_k: Number($("topk").value), rerank: $("rerank").checked }),
     });
@@ -154,7 +169,7 @@ async function rebuild() {
   $("buildHint").textContent = "building index (embedding all chunks)...";
   $("buildBtn").disabled = true;
   try {
-    const r = await fetch(BASE + "/rag/build", { method: "POST", headers: authHeaders(), body: "{}" });
+    const r = await fetch(state.base + "/rag/build", { method: "POST", headers: authHeaders(), body: "{}" });
     const d = await r.json();
     $("buildHint").textContent = d.error || `built ${d.chunks} chunks · ${d.model} (${d.dim}-d)`;
     view.retrieved = new Set(); view.queryPoint = null;
@@ -186,6 +201,119 @@ function showHover(p) {
     `<div class="body">${escapeHtml(p.text)}</div>`;
 }
 
+function renderRagExpectedPill() {
+  const pill = $("ragExpectedPill");
+  if (!pill) return;
+  const c = state.activeCase;
+  if (!c) { pill.hidden = true; pill.innerHTML = ""; return; }
+  const expTools = (c.expected_tools || []).join(", ") || "RAG chunk only";
+  const facts = [...(c.must_contain_all || []), ...(c.must_contain_any || []).slice(0, 3)].slice(0, 4).join(" · ");
+  pill.innerHTML =
+    `<b>${escapeHtml(c.name)}</b>` +
+    `<span>· ${escapeHtml(c.item_type || "")}</span>` +
+    `<span>· Exp: <code>${escapeHtml(expTools)}</code></span>` +
+    (facts ? `<span>· Grounding: <code>${escapeHtml(facts)}</code></span>` : "");
+  pill.hidden = false;
+}
+
+function ragFilteredCases() {
+  const j = $("ragJourney")?.value || "all";
+  const f = $("ragFamily")?.value || "all";
+  return state.matrixCases.filter((c) => {
+    if (j !== "all" && c.journey_id !== j) return false;
+    if (j === "merchant" && f !== "all" && c.family_id !== f) return false;
+    return true;
+  });
+}
+
+function populateRagItems() {
+  const sel = $("ragItem");
+  if (!sel) return;
+  const rows = ragFilteredCases();
+  const j = $("ragJourney")?.value || "all";
+  if ($("ragItemLabel")) {
+    $("ragItemLabel").textContent = j === "merchant"
+      ? `Product SKU (${rows.length})`
+      : (j === "consumer" ? `Consumer Service (${rows.length})` : (j === "support" ? `Support & Trust Service (${rows.length})` : `Product / Service (${rows.length})`));
+  }
+  sel.innerHTML =
+    `<option value="">Select any item (${rows.length} available)...</option>` +
+    rows.map((c) => {
+      const tag = c.mrr_inr == null ? "Service" : (Number(c.mrr_inr) === 0 ? "₹0 Free" : `₹${Number(c.mrr_inr).toLocaleString("en-IN")}/mo`);
+      return `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)} · ${escapeHtml(tag)}</option>`;
+    }).join("");
+  if (state.activeCase && rows.some((r) => r.id === state.activeCase.id)) {
+    sel.value = state.activeCase.id;
+  }
+}
+
+function syncRagLauncher() {
+  const j = $("ragJourney")?.value || "all";
+  const isMerchant = j === "merchant";
+  if ($("ragFamilyWrap")) $("ragFamilyWrap").hidden = !isMerchant;
+  if (!isMerchant && $("ragFamily")) $("ragFamily").value = "all";
+  populateRagItems();
+}
+
+function selectRagCase(caseId) {
+  const c = state.matrixCases.find((x) => x.id === caseId);
+  if (!c) return;
+  state.activeCase = c;
+  renderRagExpectedPill();
+  const inp = $("q");
+  if (inp) {
+    inp.value = c.query || "";
+    inp.focus();
+    inp.classList.remove("input-flash");
+    void inp.offsetWidth;
+    inp.classList.add("input-flash");
+    setTimeout(() => inp.classList.remove("input-flash"), 950);
+  }
+}
+
+async function loadMatrixCatalog() {
+  try {
+    const r = await fetch(state.base + "/evals/matrix");
+    const d = await r.json();
+    state.matrixCases = d.cases || [];
+    state.matrixFamilies = d.families || [];
+    if ($("ragFamily")) {
+      const mCount = state.matrixCases.filter((c) => c.journey_id === "merchant").length || 18;
+      $("ragFamily").innerHTML =
+        `<option value="all">All 5 Families (${mCount} SKUs)</option>` +
+        state.matrixFamilies.map((f) => {
+          const n = state.matrixCases.filter((c) => c.family_id === f.id).length;
+          return `<option value="${escapeHtml(f.id)}">${escapeHtml(f.label)} (${n})</option>`;
+        }).join("");
+    }
+    syncRagLauncher();
+  } catch { /* launcher stays minimal if offline */ }
+}
+
+function initSettings() {
+  const dlg = $("settings");
+  if (!dlg || !$("settingsBtn")) return;
+  $("settingsBtn").addEventListener("click", () => {
+    $("k_openai").value = state.keys.openai || "";
+    $("k_gemini").value = state.keys.gemini || "";
+    $("apiBase").value = state.base;
+    dlg.showModal();
+  });
+  dlg.addEventListener("close", () => {
+    if (dlg.returnValue !== "save") return;
+    state.keys = {
+      ...state.keys,
+      openai: $("k_openai").value.trim(),
+      gemini: $("k_gemini").value.trim(),
+    };
+    localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
+    state.base = ($("apiBase").value.trim() || DEFAULT_BASE).replace(/\/+$/, "");
+    localStorage.setItem(LS_BASE, state.base);
+    loadViz();
+    loadMatrixCatalog();
+  });
+}
+
 $("plot").addEventListener("mousemove", (e) => {
   if (!view.bounds) return;
   const p = nearestPoint(e);
@@ -195,10 +323,12 @@ $("plot").addEventListener("mousemove", (e) => {
 
 $("run").addEventListener("click", runQuery);
 $("q").addEventListener("keydown", (e) => { if (e.key === "Enter") runQuery(); });
-document.querySelectorAll(".sample-chip").forEach((btn) =>
-  btn.addEventListener("click", () => { $("q").value = btn.textContent.trim(); runQuery(); })
-);
+if ($("ragJourney")) $("ragJourney").addEventListener("change", () => { state.activeCase = null; renderRagExpectedPill(); syncRagLauncher(); });
+if ($("ragFamily")) $("ragFamily").addEventListener("change", () => { state.activeCase = null; renderRagExpectedPill(); populateRagItems(); });
+if ($("ragItem")) $("ragItem").addEventListener("change", (e) => { if (e.target.value) selectRagCase(e.target.value); });
 $("buildBtn").addEventListener("click", rebuild);
 window.addEventListener("resize", () => { sizeCanvas(); draw(); });
 
+initSettings();
 loadViz();
+loadMatrixCatalog();

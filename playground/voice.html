@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Justdial Voice LLM PM Workbench — Live Voice</title>
   <link rel="icon" href="../assets/favicon.svg" />
-  <link rel="stylesheet" href="playground.css" />
+  <link rel="stylesheet" href="playground.css?v=3" />
   <script src="runtime-config.js"></script>
   <link rel="stylesheet" href="voice.css" />
 </head>
@@ -37,12 +37,19 @@
       </label>
 
       <div class="field">
-        <span>Justdial Persona Presets</span>
+        <span>Justdial Journey</span>
         <div id="presetsBar" class="presets-bar">
-          <button type="button" class="preset-btn active" data-preset="msme"><span>MSME Growth &amp; Smart Assist</span><small>RAG · k=4 · 12 Tools ON</small></button>
-          <button type="button" class="preset-btn" data-preset="support"><span>Support Phase 3 &amp; KYC</span><small>RAG · k=5 · Ticket Tool ON</small></button>
-          <button type="button" class="preset-btn" data-preset="genie"><span>JD Genie Quote Concierge</span><small>RAG · k=4 · 2 Tools ON</small></button>
-          <button type="button" class="preset-btn" data-preset="hinglish"><span>Hinglish Tier II/III Voice</span><small>Auto/Hinglish · RAG · k=4 · 4 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="genie" data-journey="consumer"><span>1. Consumer Discovery &amp; Lead Gen</span><small>Platform Services · 4 cases · JD Genie &amp; Lead Qual</small></button>
+          <button type="button" class="preset-btn active" data-preset="msme" data-journey="merchant"><span>2. Merchant Growth &amp; Monetization</span><small>18 Product SKUs · 5 Families · Cart &amp; ROI</small></button>
+          <button type="button" class="preset-btn" data-preset="support" data-journey="support"><span>3. Merchant Activation, Trust &amp; Support</span><small>Platform Services · 6 cases · 3-Phase &amp; KYC</small></button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Voice / Reply Style</span>
+        <div class="seg" id="langStyle">
+          <button type="button" data-v="english" class="active">English</button>
+          <button type="button" data-v="hinglish">Hinglish (Tier II/III)</button>
         </div>
       </div>
 
@@ -185,6 +192,6 @@
     </form>
   </dialog>
 
-  <script type="module" src="voice.js"></script>
+  <script type="module" src="voice.js?v=3"></script>
 </body>
 </html>

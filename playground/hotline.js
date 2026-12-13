@@ -1,12 +1,14 @@
 const LS_BASE = "jd_pg_base", LS_KEYS = "jd_pg_keys", LS_PHONE = "jd_hotline_to";
-const DEFAULT_BASE = window.JD_API_BASE || window.JD_RUNTIME?.DEFAULT_API_BASE ||
-  (location.hostname === "localhost" || location.hostname === "127.0.0.1"
-    ? "http://localhost:8100"
-    : "https://justdial-voice-api-production.up.railway.app");
+const DEFAULT_BASE = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
+  ? "http://127.0.0.1:8100"
+  : (window.JD_API_BASE || window.JD_RUNTIME?.DEFAULT_API_BASE || "https://justdial-voice-api-production.up.railway.app");
 if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
   localStorage.setItem(LS_BASE, window.JD_API_BASE);
 }
-let BASE = localStorage.getItem(LS_BASE) || DEFAULT_BASE;
+const storedBase = localStorage.getItem(LS_BASE);
+let BASE = (storedBase === "http://localhost:8100" && (location.hostname === "localhost" || location.hostname === "127.0.0.1"))
+  ? DEFAULT_BASE
+  : (storedBase || DEFAULT_BASE);
 const $ = (id) => document.getElementById(id);
 
 const CFG_KEY = "jd_agent_config";
@@ -25,6 +27,8 @@ const MSME_TOOLS = [
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
   "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
 ];
+const HINGLISH_LAYER =
+  " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
 const PRESETS = {
   msme: {
     knowledge: "rag",
@@ -34,7 +38,7 @@ const PRESETS = {
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
-    prompt: "",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Help Indian MSMEs with packages (JD Sixer Pack, Smart Assist, JD Verified), pricing, annual savings, cart actions, and lead logging (make sure you have the caller's real name before calling qualify_and_log_lead).",
   },
   support: {
     knowledge: "rag",
@@ -44,7 +48,7 @@ const PRESETS = {
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
-    prompt: "",
+    prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling Instant KYC (PAN, passport, driving licence, voter ID, WhatsApp OCR), JD Verified vs JD Trust badges, and prepaid billing tickets (make sure you have the merchant's real business name before calling create_support_ticket).",
   },
   genie: {
     knowledge: "rag",
@@ -54,21 +58,7 @@ const PRESETS = {
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
-    prompt: "",
-  },
-  hinglish: {
-    knowledge: "rag",
-    top_k: 4,
-    tools_enabled: true,
-    enabled_tools: [
-      "lookup_verified_quotes", "qualify_and_log_lead",
-      "product_info", "savings_annual_vs_monthly",
-    ],
-    asr_language: "auto",
-    asr: "elevenlabs",
-    tts: "elevenlabs",
-    voice: "Monika (Indian)",
-    prompt: "",
+    prompt: "You are JD Genie, Justdial's AI voice concierge helping callers compare verified local businesses and INR quote ranges via lookup_verified_quotes (make sure you have the caller's real name before calling qualify_and_log_lead).",
   },
 };
 
@@ -91,6 +81,7 @@ const STREAM_PIE = {
 const state = {
   engine: "stream",
   preset: "msme",
+  langStyle: "english",
   knowledge: "rag",
   respLen: "low",
   keys: loadKeys(),
@@ -153,6 +144,12 @@ function setToolCheckboxes(names) {
 
 function currentPayload(withNumber = false) {
   const toolsOn = $("toolsEnabled").checked;
+  const rawSys = $("sysPrompt").value.trim();
+  let sysPrompt = rawSys || null;
+  if (state.langStyle === "hinglish") {
+    const base = rawSys || PRESETS[state.preset]?.prompt || PRESETS.msme.prompt;
+    sysPrompt = /Hinglish|Devanagari/i.test(base) ? base : `${base}${HINGLISH_LAYER}`;
+  }
   const payload = {
     engine: state.engine,
     preset: state.preset,
@@ -162,12 +159,12 @@ function currentPayload(withNumber = false) {
     live_voice: state.engine === "stream" ? ($("voice").value || "Aoede") : "Aoede",
     asr_provider: $("asr").value || "elevenlabs",
     tts_provider: $("tts").value || "elevenlabs",
-    asr_language: $("asrLang").value || "en",
+    asr_language: $("asrLang").value || (state.langStyle === "hinglish" ? "auto" : "en"),
     endpoint_ms: Number($("endpoint").value || 550),
     barge_in: $("barge").value || "medium",
     tools_enabled: toolsOn,
     enabled_tools: toolsOn ? enabledToolNames() : [],
-    system_prompt: $("sysPrompt").value.trim() || null,
+    system_prompt: sysPrompt,
     top_k: Number($("topk").value || 4),
     response_length: state.respLen,
     temperature: Number($("temp").value || 3) / 10,
@@ -200,18 +197,63 @@ function updateTtsHint() {
   if (!el) return;
   const tts = $("tts")?.value || "";
   const lang = $("asrLang")?.value || "en";
-  const show = state.engine === "cascaded_stream" && tts === "deepgram" && (lang === "hi" || lang === "auto" || state.preset === "hinglish");
+  const show = state.engine === "cascaded_stream" && tts === "deepgram" && (lang === "hi" || lang === "auto" || state.langStyle === "hinglish");
   el.textContent = show
     ? "Tip: Deepgram Aura-2 is English-focused (~4.6s on Hindi). For Hindi/Hinglish, use ElevenLabs Flash (~380ms) or Cartesia Sonic-3 (~780ms)."
     : "";
   el.hidden = !show;
 }
 
-function applyPreset(key) {
+function persistHotlineJourney() {
+  const prev = loadSavedCfg();
+  const isHi = state.langStyle === "hinglish";
+  const next = {
+    ...prev,
+    preset_id: state.preset,
+    lang_style: isHi ? "hinglish" : "english",
+    asr_language: $("asrLang")?.value || (isHi ? "auto" : "en"),
+  };
+  if ($("asr")?.value) next.asr = $("asr").value;
+  if ($("tts")?.value) next.tts = $("tts").value;
+  if (state.engine === "cascaded_stream" && $("voice")?.value) next.voice = $("voice").value;
+  else if (isHi) next.voice = "Monika (Indian)";
+  localStorage.setItem(CFG_KEY, JSON.stringify(next));
+}
+
+function setLangStyle(style, save = true) {
+  state.langStyle = style === "hinglish" ? "hinglish" : "english";
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.langStyle)
+  );
+  if (state.langStyle === "hinglish") {
+    if ($("asrLang")) $("asrLang").value = "auto";
+    if ($("asr")?.options.length && [...$("asr").options].some((o) => o.value === "elevenlabs")) {
+      $("asr").value = "elevenlabs";
+    }
+    if ($("tts")?.options.length && [...$("tts").options].some((o) => o.value === "elevenlabs")) {
+      $("tts").value = "elevenlabs";
+    }
+    if (state.engine === "cascaded_stream") syncVoices("Monika (Indian)");
+  } else {
+    const p = PRESETS[state.preset] || PRESETS.msme;
+    if ($("asrLang")) $("asrLang").value = p.asr_language;
+  }
+  updateTtsHint();
+  if (save) persistHotlineJourney();
+}
+
+function applyPreset(key, save = true) {
+  if (key === "hinglish") {
+    state.langStyle = "hinglish";
+    key = "genie";
+  }
   const p = PRESETS[key] || PRESETS.msme;
   state.preset = PRESETS[key] ? key : "msme";
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.preset === state.preset)
+  );
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.langStyle)
   );
   state.knowledge = p.knowledge;
   document.querySelectorAll("#knowledge button").forEach((b) =>
@@ -221,15 +263,24 @@ function applyPreset(key) {
   $("topkVal").textContent = String(p.top_k);
   $("toolsEnabled").checked = p.tools_enabled;
   setToolCheckboxes(p.enabled_tools);
-  $("asrLang").value = p.asr_language;
-  if (p.asr && $("asr").options.length && [...$("asr").options].some((o) => o.value === p.asr)) {
-    $("asr").value = p.asr;
+  if (state.langStyle === "hinglish") {
+    $("asrLang").value = "auto";
+    if ($("asr").options.length && [...$("asr").options].some((o) => o.value === "elevenlabs")) {
+      $("asr").value = "elevenlabs";
+    }
+    if ($("tts").options.length && [...$("tts").options].some((o) => o.value === "elevenlabs")) {
+      $("tts").value = "elevenlabs";
+    }
+    if (state.engine === "cascaded_stream") syncVoices("Monika (Indian)");
+  } else {
+    $("asrLang").value = p.asr_language;
+    if ($("tts").options.length && [...$("tts").options].some((o) => o.value === p.tts)) {
+      $("tts").value = p.tts;
+    }
+    if (state.engine === "cascaded_stream") syncVoices(p.voice);
   }
-  if ($("tts").options.length && [...$("tts").options].some((o) => o.value === p.tts)) {
-    $("tts").value = p.tts;
-  }
-  if (state.engine === "cascaded_stream") syncVoices(p.voice);
   updateTtsHint();
+  if (save) persistHotlineJourney();
 }
 
 function syncVoices(preferred) {
@@ -671,7 +722,10 @@ function init() {
     b.addEventListener("click", () => setEngine(b.dataset.v))
   );
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
-    b.addEventListener("click", () => applyPreset(b.dataset.preset))
+    b.addEventListener("click", () => applyPreset(b.dataset.preset, true))
+  );
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.addEventListener("click", () => setLangStyle(b.dataset.v, true))
   );
   document.querySelectorAll("#knowledge button").forEach((b) =>
     b.addEventListener("click", () => {
@@ -710,10 +764,19 @@ function init() {
   setEngine("stream");
   renderPie({}, true);
 
+  const initSaved = loadSavedCfg();
+  const initHi = initSaved.lang_style === "hinglish" || initSaved.preset_id === "hinglish" || initSaved.asr_language === "auto";
+  state.langStyle = initHi ? "hinglish" : "english";
+  const initRawKey = initSaved.preset_id === "hinglish" ? "genie" : initSaved.preset_id;
+  applyPreset(initRawKey && PRESETS[initRawKey] ? initRawKey : "msme", false);
+
   Promise.all([refreshHealth(), refreshTelephonyStatus(), loadModels(), loadVoices(), loadTools()]).then(() => {
     const saved = loadSavedCfg();
-    const pKey = saved.preset_id && PRESETS[saved.preset_id] ? saved.preset_id : "msme";
-    applyPreset(pKey);
+    const isHi = saved.lang_style === "hinglish" || saved.preset_id === "hinglish" || saved.asr_language === "auto";
+    state.langStyle = isHi ? "hinglish" : "english";
+    const legacyKey = saved.preset_id === "hinglish" ? "genie" : saved.preset_id;
+    const pKey = legacyKey && PRESETS[legacyKey] ? legacyKey : "msme";
+    applyPreset(pKey, false);
   });
 }
 
