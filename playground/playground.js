@@ -3,19 +3,34 @@
 
 const LS_KEYS = "jd_pg_keys";
 const LS_BASE = "jd_pg_base";
-const DEFAULT_BASE = window.JD_API_BASE || "http://localhost:8100";
-if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
+const IS_LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const DEFAULT_BASE = IS_LOCAL
+  ? "http://127.0.0.1:8100"
+  : (window.JD_API_BASE || "https://justdial-voice-api-production.up.railway.app");
+if (!IS_LOCAL && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
   localStorage.setItem(LS_BASE, window.JD_API_BASE);
 }
+const storedBase = localStorage.getItem(LS_BASE);
+const initialBase = (IS_LOCAL && (!storedBase || storedBase === window.JD_API_BASE)) ? DEFAULT_BASE : (storedBase || DEFAULT_BASE);
 
 const state = {
-  base: localStorage.getItem(LS_BASE) || DEFAULT_BASE,
+  base: initialBase,
   keys: loadKeys(),
   mode: "batch",
   length: "medium",
   knowledge: "rag",
   session: newSession(),
   compareNext: false,
+  activeView: "chat",
+  activeJourney: "all",
+  activeCase: null,
+  matrixCases: [],
+  matrixFamilies: [],
+  matrixResults: {},
+  matrixFilterJourney: "all",
+  matrixFilterFamily: "all",
+  matrixRunning: false,
+  matrixStop: false,
 };
 
 function loadKeys() {
@@ -104,11 +119,24 @@ function renderUnitEconomics(meta, outputText = "") {
     const modeLabel = state.knowledge === "ragless" ? "RAG-less (~14.6k baseline)" : "No RAG context";
     savingsHtml = `<div class="econ-row"><span>Context mode</span><b>${modeLabel}</b></div>`;
   }
+  let skuHtml = "";
+  if (state.activeCase && state.activeCase.mrr_inr != null) {
+    const mrr = Number(state.activeCase.mrr_inr);
+    const singleCost = cost1k / 1000;
+    const mrrStr = mrr === 0 ? "₹0 Free Listing" : `₹${mrr.toLocaleString("en-IN")}/mo`;
+    const roiStr = mrr === 0
+      ? "₹0 SKU (RAG keeps cost low)"
+      : `${((singleCost / mrr) * 100).toFixed(5)}% of MRR`;
+    skuHtml =
+      `<div class="econ-row"><span>Selected SKU MRR</span><b>${mrrStr}</b></div>` +
+      `<div class="econ-row"><span>AI Cost % of MRR</span><b class="econ-save">${roiStr}</b></div>`;
+  }
   box.innerHTML =
     `<div class="econ-row"><span>Prompt / Out tokens</span><b>${promptTok.toLocaleString("en-IN")} / ~${outTok.toLocaleString("en-IN")}</b></div>` +
     `<div class="econ-row"><span>Est. Cost / 1k turns</span><b>${formatInr(cost1k)}</b></div>` +
     `<div class="econ-row"><span>Same turn (${cmpLabel})</span><b>${formatInr(cmpCost1k)}</b></div>` +
     savingsHtml +
+    skuHtml +
     `<div class="econ-note">Est. LLM API cost (₹ @ 85/USD)</div>`;
 }
 
@@ -508,7 +536,7 @@ function initSettings() {
     localStorage.setItem(LS_KEYS, JSON.stringify(state.keys));
     state.base = $("apiBase").value.trim() || DEFAULT_BASE;
     localStorage.setItem(LS_BASE, state.base);
-    refreshHealth(); loadModels();
+    refreshHealth(); loadModels(); loadMatrixCatalog();
   });
 }
 
@@ -554,6 +582,44 @@ function init() {
     $("input").value = "";
     onSend(v);
   });
+
+  // 3-Journey Strip + Center View Switcher + Quick Launcher + Integrated Test Matrix
+  document.querySelectorAll("#journeyStrip .j-card").forEach((b) =>
+    b.addEventListener("click", () => selectJourney(b.dataset.journey, true))
+  );
+  if ($("journeyClearBtn")) $("journeyClearBtn").addEventListener("click", () => selectJourney("all", true));
+  document.querySelectorAll("#centerViewTabs button").forEach((b) =>
+    b.addEventListener("click", () => switchCenterView(b.dataset.view))
+  );
+  if ($("launcherGroup")) $("launcherGroup").addEventListener("change", populateLauncherItems);
+  if ($("launcherItem")) $("launcherItem").addEventListener("change", (e) => {
+    if (e.target.value) activateLauncherCase(e.target.value, { focusInput: true });
+  });
+  document.querySelectorAll("#mJourneyFilter button").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.matrixFilterJourney = b.dataset.j;
+      document.querySelectorAll("#mJourneyFilter button").forEach((x) => x.classList.toggle("active", x.dataset.j === state.matrixFilterJourney));
+      if (state.matrixFilterJourney !== "all" && state.matrixFilterJourney !== "merchant") {
+        state.matrixFilterFamily = "all";
+        if ($("mFamilyFilter")) $("mFamilyFilter").value = "all";
+      }
+      renderMatrixTable();
+    })
+  );
+  if ($("mFamilyFilter")) $("mFamilyFilter").addEventListener("change", (e) => {
+    state.matrixFilterFamily = e.target.value;
+    if (state.matrixFilterFamily !== "all" && state.matrixFilterJourney !== "merchant") {
+      state.matrixFilterJourney = "merchant";
+      document.querySelectorAll("#mJourneyFilter button").forEach((x) => x.classList.toggle("active", x.dataset.j === "merchant"));
+    }
+    renderMatrixTable();
+  });
+  if ($("model")) $("model").addEventListener("change", () => { if (state.activeView === "matrix") renderMatrixTable(); });
+  if ($("mRunAllBtn")) $("mRunAllBtn").addEventListener("click", runVisibleMatrix);
+  if ($("mStopBtn")) $("mStopBtn").addEventListener("click", () => { state.matrixStop = true; });
+  if ($("mExportCsvBtn")) $("mExportCsvBtn").addEventListener("click", exportMatrixCsv);
+  if ($("mExportJsonBtn")) $("mExportJsonBtn").addEventListener("click", exportMatrixJson);
+
   initSettings();
   if ($("bannerKeysBtn")) $("bannerKeysBtn").addEventListener("click", () => $("settingsBtn").click());
   try {
@@ -580,7 +646,7 @@ function init() {
   const urlQuery = qp.get("q");
   if (urlQuery && $("input")) $("input").value = urlQuery;
   refreshHealth();
-  Promise.all([loadModels(), loadTools()]).then(() => {
+  Promise.all([loadModels(), loadTools(), loadMatrixCatalog()]).then(() => {
     if (urlPreset && PERSONA_PRESETS[urlPreset]) {
       applyPreset(urlPreset, true);
     } else if (savedCfg.system_prompt) {
@@ -604,6 +670,435 @@ function init() {
   });
   refreshCart();
   refreshOps();
+}
+
+// ---- 3-Journey Strip, Quick Launcher & Integrated 28-Case Test Matrix ----
+const JOURNEY_GOALS = {
+  all: "Select a Justdial journey above to align Persona Preset, Quick Launcher, and Test Matrix filters.",
+  consumer: "Journey 1 Goal: Consumer Discovery & Lead Gen — JD Genie verified quotes, 28% AI lead capture, Ask Anything scale & Hinglish voice.",
+  merchant: "Journey 2 Goal: Merchant Growth & Monetization — All 18 buyable Product SKUs across 5 families with AI Cost % of MRR unit economics.",
+  support: "Journey 3 Goal: Merchant Activation, Trust & Support — 3-Phase AI Support, 600/day WhatsApp KYC OCR, 7-day billing tickets, JD Trust & Kona/MCP.",
+};
+const JOURNEY_DEFAULT_PRESET = { consumer: "genie", merchant: "msme", support: "support" };
+const MATRIX_WRITE_TOOLS = new Set(["add_to_cart", "remove_item", "checkout_item", "clear_cart", "checkout", "qualify_and_log_lead", "create_support_ticket"]);
+const MATRIX_WRITE_OR_MATH = new Set([...MATRIX_WRITE_TOOLS, "cart_total", "annual_pricing", "savings_annual_vs_monthly", "sort_products", "top_k_expensive"]);
+const MATRIX_READ_LOOKUP = new Set(["product_info", "lookup_verified_quotes"]);
+
+function selectJourney(jKey, applyDefaultPreset = true) {
+  state.activeJourney = jKey in JOURNEY_GOALS ? jKey : "all";
+  document.querySelectorAll("#journeyStrip .j-card").forEach((b) =>
+    b.classList.toggle("active", b.dataset.journey === state.activeJourney)
+  );
+  if ($("journeyGoalHint")) $("journeyGoalHint").textContent = JOURNEY_GOALS[state.activeJourney];
+  if ($("journeyClearBtn")) $("journeyClearBtn").hidden = state.activeJourney === "all";
+
+  if (applyDefaultPreset && JOURNEY_DEFAULT_PRESET[state.activeJourney]) {
+    applyPreset(JOURNEY_DEFAULT_PRESET[state.activeJourney], true);
+  }
+  if ($("launcherGroup")) {
+    const mapGrp = { all: "all", consumer: "journey:consumer", merchant: "journey:merchant", support: "journey:support" };
+    if ([...$("launcherGroup").options].some((o) => o.value === mapGrp[state.activeJourney])) {
+      $("launcherGroup").value = mapGrp[state.activeJourney];
+      populateLauncherItems();
+    }
+  }
+  state.matrixFilterJourney = state.activeJourney;
+  state.matrixFilterFamily = "all";
+  if ($("mFamilyFilter")) $("mFamilyFilter").value = "all";
+  document.querySelectorAll("#mJourneyFilter button").forEach((x) =>
+    x.classList.toggle("active", x.dataset.j === state.matrixFilterJourney)
+  );
+  renderMatrixTable();
+}
+
+function switchCenterView(view) {
+  state.activeView = view === "matrix" ? "matrix" : "chat";
+  const isMatrix = state.activeView === "matrix";
+  document.querySelectorAll("#centerViewTabs button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.view === state.activeView)
+  );
+  if ($("chatView")) $("chatView").hidden = isMatrix;
+  if ($("matrixView")) $("matrixView").hidden = !isMatrix;
+  if ($("pgGrid")) $("pgGrid").classList.toggle("matrix-active", isMatrix);
+  if ($("centerModeHint")) {
+    $("centerModeHint").textContent = isMatrix
+      ? "Full-width 28-case Test Matrix (Right Sidebar collapsed)"
+      : "Single-turn & multi-turn evaluation with Right Sidebar telemetry";
+  }
+  if (isMatrix) renderMatrixTable();
+}
+
+function renderActiveCasePill() {
+  const pill = $("activeCasePill");
+  if (!pill) return;
+  const c = state.activeCase;
+  if (!c) { pill.hidden = true; pill.innerHTML = ""; return; }
+  const mrrTxt = c.mrr_inr == null ? "Platform Service" : (Number(c.mrr_inr) === 0 ? "₹0 Free Listing" : `₹${Number(c.mrr_inr).toLocaleString("en-IN")}/mo`);
+  const expTxt = (c.expected_tools || []).join(", ") || "RAG only";
+  pill.innerHTML =
+    `<b>${escHtml(c.name)}</b>` +
+    `<span>· ${escHtml(c.item_type)}</span>` +
+    `<span>· ${escHtml(mrrTxt)}</span>` +
+    `<span>· Exp: <code>${escHtml(expTxt)}</code></span>`;
+  pill.hidden = false;
+}
+
+function populateLauncherGroups() {
+  const sel = $("launcherGroup");
+  if (!sel) return;
+  const famOpts = state.matrixFamilies.map((f) => {
+    const n = state.matrixCases.filter((c) => c.family_id === f.id).length;
+    return `<option value="family:${escHtml(f.id)}">${escHtml(f.label)} (${n} SKUs)</option>`;
+  }).join("");
+  sel.innerHTML =
+    `<option value="all">All (${state.matrixCases.length})</option>` +
+    `<option value="journey:consumer">Consumer Discovery (4)</option>` +
+    `<option value="journey:merchant">Merchant Growth — All 18 SKUs</option>` +
+    famOpts +
+    `<option value="journey:support">Support &amp; Trust (6)</option>`;
+}
+
+function launcherFilteredCases() {
+  const grp = $("launcherGroup")?.value || "all";
+  if (grp === "all") return state.matrixCases;
+  if (grp.startsWith("journey:")) return state.matrixCases.filter((c) => c.journey_id === grp.slice(8));
+  if (grp.startsWith("family:")) return state.matrixCases.filter((c) => c.family_id === grp.slice(7));
+  return state.matrixCases;
+}
+
+function populateLauncherItems() {
+  const sel = $("launcherItem");
+  if (!sel) return;
+  const rows = launcherFilteredCases();
+  sel.innerHTML =
+    `<option value="">Select any item (${rows.length} available)...</option>` +
+    rows.map((c) => {
+      const tag = c.mrr_inr == null ? "Service" : (Number(c.mrr_inr) === 0 ? "₹0 Free" : `₹${Number(c.mrr_inr).toLocaleString("en-IN")}/mo`);
+      return `<option value="${escHtml(c.id)}">${escHtml(c.name)} · ${escHtml(tag)}</option>`;
+    }).join("");
+}
+
+function activateLauncherCase(caseId, { focusInput = true } = {}) {
+  const c = state.matrixCases.find((x) => x.id === caseId);
+  if (!c) return null;
+  state.activeCase = c;
+  if (c.preset && PERSONA_PRESETS[c.preset]) applyPreset(c.preset, true);
+  renderActiveCasePill();
+  const inp = $("input");
+  if (inp) {
+    inp.value = c.query || "";
+    if (focusInput) {
+      inp.focus();
+      inp.classList.remove("input-flash");
+      void inp.offsetWidth;
+      inp.classList.add("input-flash");
+      setTimeout(() => inp.classList.remove("input-flash"), 950);
+    }
+  }
+  return c;
+}
+
+async function loadMatrixCatalog() {
+  try {
+    const r = await fetch(state.base + "/evals/matrix");
+    const d = await r.json();
+    state.matrixCases = d.cases || [];
+    state.matrixFamilies = d.families || [];
+    if ($("matrixTabCount")) $("matrixTabCount").textContent = String(state.matrixCases.length || 28);
+    if ($("mFamilyFilter")) {
+      $("mFamilyFilter").innerHTML =
+        `<option value="all">All 5 Families (${state.matrixCases.filter((c) => c.item_type === "Product SKU").length} SKUs)</option>` +
+        state.familiesOrEmpty().map((f) => `<option value="${escHtml(f.id)}">${escHtml(f.label)}</option>`).join("");
+    }
+    populateLauncherGroups();
+    populateLauncherItems();
+    renderMatrixTable();
+  } catch (e) {
+    if ($("matrixBody")) {
+      $("matrixBody").innerHTML = `<tr><td colspan="8" class="empty-row">Matrix unavailable (${escHtml(e.message)}). Check backend URL in API keys.</td></tr>`;
+    }
+  }
+}
+state.familiesOrEmpty = () => state.matrixFamilies || [];
+
+function matrixFilteredCases() {
+  return state.matrixCases.filter((c) => {
+    if (state.matrixFilterJourney !== "all" && c.journey_id !== state.matrixFilterJourney) return false;
+    if (state.matrixFilterFamily !== "all" && c.family_id !== state.matrixFilterFamily) return false;
+    return true;
+  });
+}
+
+function evalMatrixFacts(c, reply) {
+  const low = (reply || "").toLowerCase();
+  const reasons = [];
+  for (const t of c.must_contain_all || []) {
+    if (!low.includes(String(t).toLowerCase())) reasons.push(`missing '${t}'`);
+  }
+  const anyList = c.must_contain_any || [];
+  if (anyList.length && !anyList.some((t) => low.includes(String(t).toLowerCase()))) {
+    reasons.push(`missing any of ${anyList.join("/")}`);
+  }
+  for (const bad of c.must_not_contain || []) {
+    if (low.includes(String(bad).toLowerCase())) reasons.push(`forbidden '${bad}'`);
+  }
+  if (!String(reply || "").trim()) reasons.push("empty reply");
+  return { pass: reasons.length === 0, reasons };
+}
+
+function evalMatrixTools(c, actualTools, factPass, useRag) {
+  const exp = c.expected_tools || [];
+  const actSet = new Set(actualTools || []);
+  const match = exp.length === 0 ? actSet.size === 0 : exp.every((t) => actSet.has(t));
+  const isWriteMath = exp.some((t) => MATRIX_WRITE_OR_MATH.has(t));
+  const isReadLookup = exp.length > 0 && exp.every((t) => MATRIX_READ_LOOKUP.has(t));
+  const falseWrite = !isWriteMath && [...actSet].some((t) => MATRIX_WRITE_TOOLS.has(t));
+  const ragGrounded = isReadLookup && c.tool_policy === "optional_with_rag" && useRag && factPass && !falseWrite;
+  if (falseWrite) return { status: "False-Write", pass: false };
+  if (match) return { status: "Pass", pass: true };
+  if (ragGrounded) return { status: "RAG-Grounded", pass: true };
+  return { status: "Fail", pass: false };
+}
+
+function matrixEconomics(modelKey, promptTok, outTok, mrrInr) {
+  const per1k = costPer1kInr(modelKey, promptTok, outTok);
+  const apiCost = per1k / 1000.0;
+  if (mrrInr === null || mrrInr === undefined) {
+    return { apiCost, per1k, pctMrr: null, roiLabel: "Platform Op" };
+  }
+  if (Number(mrrInr) <= 0) {
+    return { apiCost, per1k, pctMrr: null, roiLabel: `₹0 Free SKU (RAG keeps cost ~₹${apiCost.toFixed(3)})` };
+  }
+  const pct = (apiCost / Number(mrrInr)) * 100.0;
+  return { apiCost, per1k, pctMrr: pct, roiLabel: `${pct.toFixed(5)}% of MRR` };
+}
+
+function matrixStatusHtml(r) {
+  if (!r) return `<span class="mbadge mbadge-idle">Not run</span>`;
+  if (r.running) return `<span class="mbadge mbadge-rag">Running...</span>`;
+  if (r.error) return `<span class="mbadge mbadge-fail" title="${escHtml(r.error)}">Error</span>`;
+  if (r.toolStatus === "False-Write") return `<span class="mbadge mbadge-fail">False-Write</span>`;
+  if (r.factPass && r.toolPass) {
+    return r.toolStatus === "RAG-Grounded"
+      ? `<span class="mbadge mbadge-rag">RAG-Grounded</span>`
+      : `<span class="mbadge mbadge-pass">Pass</span>`;
+  }
+  const title = !r.factPass ? r.factReasons.join(", ") : `Expected: ${(r.expectedTools || []).join(", ") || "none"}`;
+  return `<span class="mbadge mbadge-fail" title="${escHtml(title)}">Fail</span>`;
+}
+
+function renderMatrixSummary() {
+  const rows = matrixFilteredCases();
+  const done = rows.map((c) => state.matrixResults[c.id]).filter((r) => r && !r.running);
+  const passed = done.filter((r) => !r.error && r.factPass && r.toolPass);
+  const lats = done.filter((r) => !r.error && r.totalMs > 0).map((r) => r.totalMs).sort((a, b) => a - b);
+  const costs = done.filter((r) => !r.error).map((r) => r.econ.per1k);
+  if ($("mSumVisible")) $("mSumVisible").textContent = String(rows.length);
+  if ($("mSumDone")) $("mSumDone").textContent = String(done.length);
+  if ($("mSumPass")) $("mSumPass").textContent = done.length ? `${passed.length}/${done.length} (${Math.round((passed.length / done.length) * 100)}%)` : "-";
+  if ($("mSumLat")) $("mSumLat").textContent = lats.length ? `${Math.round(lats[Math.floor((lats.length - 1) * 0.5)])} ms` : "-";
+  if ($("mSumCost")) $("mSumCost").textContent = costs.length ? `₹${(costs.reduce((a, b) => a + b, 0) / costs.length).toFixed(2)}/1k` : "-";
+}
+
+function renderMatrixTable() {
+  const tbody = $("matrixBody");
+  if (!tbody) return;
+  const rows = matrixFilteredCases();
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-row">No matrix rows match the active filter.</td></tr>`;
+    renderMatrixSummary();
+    return;
+  }
+  const liveModel = $("model")?.value || "gemini-flash";
+  tbody.innerHTML = rows.map((c) => {
+    const r = state.matrixResults[c.id];
+    const isSku = c.item_type === "Product SKU";
+    const typeBadge = isSku ? `<span class="mbadge mbadge-sku">Product SKU</span>` : `<span class="mbadge mbadge-svc">Platform Service</span>`;
+    const mrrHtml = c.mrr_inr == null
+      ? `<span class="muted">Platform Op</span>`
+      : (Number(c.mrr_inr) === 0
+        ? `<span class="mono-num">₹0</span><div class="econ-sub">Free Forever</div>`
+        : `<span class="mono-num">₹${Number(c.mrr_inr).toLocaleString("en-IN")}/mo</span><div class="econ-sub">Annual: ₹${Number(c.annual_mrr_inr).toLocaleString("en-IN")}/mo</div>`);
+    const modelTxt = r?.modelKey ? escHtml(r.modelKey) : `<span class="muted">${escHtml(liveModel)}</span>`;
+
+    let toolsHtml = `<span class="tool-pill muted">exp: ${escHtml((c.expected_tools || []).join(", ") || "RAG only")}</span>`;
+    if (r && !r.running && !r.error) {
+      toolsHtml = r.actualTools.length
+        ? `<div class="tool-pills">${r.actualTools.map((t) => `<span class="tool-pill">${escHtml(t)}</span>`).join("")}</div>`
+        : `<span class="tool-pill muted">${r.toolStatus === "RAG-Grounded" ? "RAG chunk" : "(none)"}</span>`;
+    }
+
+    let econHtml = `<span class="muted">Run to measure</span>`;
+    if (r && !r.running && !r.error) {
+      econHtml =
+        `<div class="mono-num">₹${r.econ.apiCost.toFixed(4)}/turn · ₹${r.econ.per1k.toFixed(2)}/1k</div>` +
+        `<div class="roi-good">${escHtml(r.econ.roiLabel)}</div>` +
+        `<div class="econ-sub">${r.promptTok} in + ${r.outTok} out tok</div>`;
+    }
+
+    const latHtml = r && !r.running && !r.error
+      ? `<div class="mono-num">${Math.round(r.totalMs)} ms</div><div class="econ-sub">RAG: ${Math.round(r.ragMs)} ms</div>`
+      : (r?.error ? `<div class="econ-sub" style="color:var(--bad)">${escHtml(r.error)}</div>` : "");
+    const replyBox = r?.reply ? `<div class="reply-preview">${escHtml(r.reply)}</div>` : "";
+
+    return `<tr data-id="${escHtml(c.id)}">
+      <td class="item-cell">
+        <div class="item-title">${escHtml(c.name)}</div>
+        <div class="item-sub">${escHtml(c.journey)} · ${escHtml(c.family_label || c.journey)}</div>
+        <div class="item-q" title="${escHtml(c.query)}">${escHtml(c.query)}</div>
+        ${replyBox}
+      </td>
+      <td>${typeBadge}</td>
+      <td>${mrrHtml}</td>
+      <td>${modelTxt}</td>
+      <td>${toolsHtml}</td>
+      <td>${econHtml}</td>
+      <td>${matrixStatusHtml(r)}${latHtml}</td>
+      <td>
+        <div class="row-actions">
+          <button type="button" class="btn btn-primary m-run-one" data-id="${escHtml(c.id)}" ${r?.running ? "disabled" : ""}>${r?.running ? "Running..." : "Run &#9654;"}</button>
+          <button type="button" class="btn btn-ghost m-inspect" data-id="${escHtml(c.id)}">Inspect in Chat &#8599;</button>
+        </div>
+      </td>
+    </tr>`;
+  }).join("");
+
+  tbody.querySelectorAll(".m-run-one").forEach((b) => b.addEventListener("click", () => runMatrixCase(b.dataset.id)));
+  tbody.querySelectorAll(".m-inspect").forEach((b) => b.addEventListener("click", () => inspectInChat(b.dataset.id)));
+  renderMatrixSummary();
+}
+
+async function runMatrixCase(caseId) {
+  const c = state.matrixCases.find((x) => x.id === caseId);
+  if (!c) return;
+  const modelKey = $("model").value || "gemini-flash";
+  const toolsOn = $("toolsEnabled").checked;
+  const preset = PERSONA_PRESETS[c.preset] || PERSONA_PRESETS.msme;
+  const useRag = state.knowledge === "rag";
+  const sid = `pg-matrix-${state.knowledge}-${c.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  state.matrixResults[c.id] = { running: true };
+  renderMatrixTable();
+
+  try {
+    const r = await fetch(state.base + "/chat", {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        session_id: sid,
+        message: c.query,
+        model_key: modelKey,
+        mode: "batch",
+        system_prompt: preset.prompt,
+        response_length: state.length,
+        verbatim_turns: Number($("verbatim").value),
+        use_context: state.knowledge === "ragless",
+        use_rag: useRag,
+        top_k: Number($("topk").value),
+        rerank: $("rerank").checked,
+        temperature: Number($("temp").value) / 10,
+        tools_enabled: toolsOn,
+        enabled_tools: toolsOn ? preset.enabled_tools : [],
+      }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error || d.detail) {
+      state.matrixResults[c.id] = { running: false, error: d.error || d.detail || `HTTP ${r.status}`, modelKey, expectedTools: c.expected_tools };
+    } else {
+      const reply = d.text || "";
+      const meta = d.meta || {};
+      const lat = d.latency || {};
+      const promptTok = Number(meta.prompt_tokens || 0);
+      const outTok = reply ? Math.max(1, Math.round(reply.length / 4)) : 0;
+      const actualTools = (meta.tool_calls || []).map((t) => t.name).filter(Boolean);
+      const fc = evalMatrixFacts(c, reply);
+      const tc = evalMatrixTools(c, actualTools, fc.pass, useRag);
+      const econ = matrixEconomics(modelKey, promptTok, outTok, c.mrr_inr);
+      state.matrixResults[c.id] = {
+        running: false,
+        error: null,
+        modelKey,
+        reply,
+        actualTools,
+        expectedTools: c.expected_tools,
+        toolStatus: tc.status,
+        toolPass: tc.pass,
+        factPass: fc.pass,
+        factReasons: fc.reasons,
+        promptTok,
+        outTok,
+        totalMs: Number(lat.total_ms || 0),
+        ragMs: Number(lat.rag_ms || 0),
+        econ,
+      };
+    }
+  } catch (e) {
+    state.matrixResults[c.id] = { running: false, error: e.message, modelKey, expectedTools: c.expected_tools };
+  }
+  renderMatrixTable();
+}
+
+async function runVisibleMatrix() {
+  if (state.matrixRunning) return;
+  const rows = matrixFilteredCases();
+  if (!rows.length) return;
+  state.matrixRunning = true;
+  state.matrixStop = false;
+  $("mRunAllBtn").disabled = true;
+  $("mStopBtn").hidden = false;
+  for (let i = 0; i < rows.length; i++) {
+    if (state.matrixStop) break;
+    $("mRunState").textContent = `Running ${i + 1}/${rows.length}: ${rows[i].name}...`;
+    await runMatrixCase(rows[i].id);
+    if (state.matrixStop) break;
+    if (i < rows.length - 1) await new Promise((res) => setTimeout(res, 1500));
+  }
+  state.matrixRunning = false;
+  $("mRunAllBtn").disabled = false;
+  $("mStopBtn").hidden = true;
+  $("mRunState").textContent = state.matrixStop ? "Stopped." : `Completed ${rows.length} visible rows.`;
+}
+
+function inspectInChat(caseId) {
+  switchCenterView("chat");
+  const c = activateLauncherCase(caseId, { focusInput: false });
+  if (!c) return;
+  if ($("input")) $("input").value = "";
+  onSend(c.query);
+}
+
+function downloadFile(name, content, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportMatrixJson() {
+  const rows = matrixFilteredCases().map((c) => ({ case: c, result: state.matrixResults[c.id] || null }));
+  downloadFile("justdial-test-matrix.json", JSON.stringify({ model: $("model").value, knowledge: state.knowledge, rows }, null, 2), "application/json");
+}
+
+function exportMatrixCsv() {
+  const hdr = ["id", "name", "item_type", "journey", "family", "mrr_inr", "model", "actual_tools", "status", "total_ms", "rag_ms", "api_cost_inr", "inr_per_1k", "roi_label"];
+  const lines = [hdr.join(",")];
+  for (const c of matrixFilteredCases()) {
+    const r = state.matrixResults[c.id];
+    const cols = [
+      c.id, c.name, c.item_type, c.journey, c.family_label || "",
+      c.mrr_inr == null ? "" : c.mrr_inr, r?.modelKey || $("model").value || "",
+      r?.actualTools ? r.actualTools.join(";") : "",
+      r ? (r.error ? "Error" : r.toolStatus) : "Not run",
+      r && !r.error ? Math.round(r.totalMs) : "", r && !r.error ? Math.round(r.ragMs) : "",
+      r && !r.error ? r.econ.apiCost.toFixed(6) : "", r && !r.error ? r.econ.per1k.toFixed(2) : "",
+      r && !r.error ? r.econ.roiLabel : "",
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
+    lines.push(cols.join(","));
+  }
+  downloadFile("justdial-test-matrix.csv", lines.join("\n"), "text/csv;charset=utf-8");
 }
 
 init();

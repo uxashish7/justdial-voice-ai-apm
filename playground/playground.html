@@ -14,15 +14,40 @@
     <div class="top-right">
       <span id="health" class="pill pill-muted">backend: checking...</span>
       <a class="btn btn-ghost" href="../index.html">&#8592; Justdial Business Hub</a>
-      <a class="btn btn-ghost" href="voice.html">&#127908; Live Voice</a>
-      <a class="btn btn-ghost" href="hotline.html">&#128222; Phone Hotline</a>
-      <a class="btn btn-ghost" href="rag.html">RAG Explorer</a>
-      <a class="btn btn-ghost" href="matrix.html">Test Matrix</a>
       <button id="settingsBtn" class="btn btn-ghost">API keys</button>
+      <a class="btn btn-ghost btn-active" href="playground.html" aria-current="page">Playground</a>
+      <a class="btn btn-ghost" href="voice.html">Live Voice</a>
+      <a class="btn btn-ghost" href="hotline.html">Phone Hotline</a>
+      <a class="btn btn-ghost" href="rag.html">RAG Explorer</a>
     </div>
   </header>
 
-  <main class="pg-grid">
+  <!-- 3-Journey Business Context Strip -->
+  <section id="journeyStrip" class="journey-strip-wrap" aria-label="3 Justdial Journeys">
+    <div class="journey-strip">
+      <button type="button" class="j-card j-service" data-journey="consumer">
+        <span class="j-badge svc">Platform Services · 4 Cases</span>
+        <strong>1. Consumer Discovery &amp; Lead Gen</strong>
+        <small>JD Genie quotes, 28% AI-qualified leads, Ask Anything, Hinglish Tier II/III</small>
+      </button>
+      <button type="button" class="j-card j-sku" data-journey="merchant">
+        <span class="j-badge sku">18 Product SKUs · 5 Families</span>
+        <strong>2. Merchant Growth &amp; Monetization</strong>
+        <small>Buyable catalog packages from JD Verified Free Listing to JD Conversational RFQ Booster, benchmarked by API cost vs. monthly MRR</small>
+      </button>
+      <button type="button" class="j-card j-service" data-journey="support">
+        <span class="j-badge svc">Platform Services · 6 Cases</span>
+        <strong>3. Merchant Activation, Trust &amp; Support</strong>
+        <small>3-Phase AI Support, 600/day Instant KYC OCR, 7-day prepaid billing tickets, JD Trust, Outbound CSAT, MCP/Kona</small>
+      </button>
+    </div>
+    <div class="journey-goal-bar">
+      <span id="journeyGoalHint">Select a Justdial journey above to align Persona Preset, Quick Launcher, and Test Matrix filters.</span>
+      <button id="journeyClearBtn" type="button" class="btn btn-ghost mini" hidden>Show all 3 journeys</button>
+    </div>
+  </section>
+
+  <main id="pgGrid" class="pg-grid">
     <!-- Controls -->
     <aside class="panel controls">
       <h2>Configuration</h2>
@@ -51,15 +76,6 @@
       </label>
 
       <label class="field">
-        <span>Response length</span>
-        <div class="seg" id="length">
-          <button data-v="low">Low</button>
-          <button data-v="medium" class="active">Medium</button>
-          <button data-v="high">High</button>
-        </div>
-      </label>
-
-      <label class="field">
         <span>Knowledge source</span>
         <div class="seg" id="knowledge">
           <button data-v="ragless">RAGless</button>
@@ -81,64 +97,161 @@
         <p class="hint" id="ragStatus">embedding index: checking...</p>
       </div>
 
-      <button id="inspectBtn" class="btn btn-ghost btn-block">View full context + tokens</button>
-      <a class="btn btn-ghost btn-block" href="rag.html" target="_blank" rel="noopener">Open vector visualization &#8599;</a>
-
-      <label class="field">
-        <span>Verbatim history: <b id="vbVal">6</b> messages</span>
-        <input type="range" id="verbatim" min="0" max="20" value="6" />
-        <small class="hint">Older messages are summarized automatically.</small>
-      </label>
-
-      <label class="field">
-        <span>Temperature: <b id="tempVal">0.5</b></span>
-        <input type="range" id="temp" min="0" max="20" value="5" />
-      </label>
-
-      <label class="field">
-        <span>System prompt</span>
-        <textarea id="sysPrompt" rows="5" placeholder="Leave blank for the default Justdial Voice AI prompt, or pick a Persona Preset above."></textarea>
-      </label>
-
-      <div class="field toggle-row">
-        <span>Tools</span>
-        <label class="switch"><input type="checkbox" id="toolsEnabled" checked /><span class="slider"></span></label>
-      </div>
-      <div id="toolsBox" class="tools-box">
-        <div class="tools-actions">
-          <button id="toolAll" class="btn btn-ghost mini">All</button>
-          <button id="toolNone" class="btn btn-ghost mini">None</button>
+      <details class="ctrl-accordion">
+        <summary>Prompt &amp; Sampling Controls</summary>
+        <div class="accordion-body">
+          <label class="field">
+            <span>Response length</span>
+            <div class="seg" id="length">
+              <button data-v="low">Low</button>
+              <button data-v="medium" class="active">Medium</button>
+              <button data-v="high">High</button>
+            </div>
+          </label>
+          <label class="field">
+            <span>Verbatim history: <b id="vbVal">6</b> messages</span>
+            <input type="range" id="verbatim" min="0" max="20" value="6" />
+            <small class="hint">Older messages are summarized automatically.</small>
+          </label>
+          <label class="field">
+            <span>Temperature: <b id="tempVal">0.5</b></span>
+            <input type="range" id="temp" min="0" max="20" value="5" />
+          </label>
+          <label class="field">
+            <span>System prompt</span>
+            <textarea id="sysPrompt" rows="5" placeholder="Leave blank for the default Justdial Voice AI prompt, or pick a Persona Preset above."></textarea>
+          </label>
         </div>
-        <div id="toolList" class="tool-list"></div>
-      </div>
+      </details>
 
-      <button id="resetBtn" class="btn btn-ghost btn-block">Reset conversation</button>
+      <details class="ctrl-accordion">
+        <summary>Tools &amp; Overrides (15)</summary>
+        <div class="accordion-body">
+          <div class="field toggle-row">
+            <span>Tools</span>
+            <label class="switch"><input type="checkbox" id="toolsEnabled" checked /><span class="slider"></span></label>
+          </div>
+          <div id="toolsBox" class="tools-box">
+            <div class="tools-actions">
+              <button id="toolAll" class="btn btn-ghost mini">All</button>
+              <button id="toolNone" class="btn btn-ghost mini">None</button>
+            </div>
+            <div id="toolList" class="tool-list"></div>
+          </div>
+        </div>
+      </details>
+
+      <div class="sidebar-actions">
+        <button id="inspectBtn" class="btn btn-ghost btn-block">View full context + tokens</button>
+        <a class="btn btn-ghost btn-block" href="rag.html" target="_blank" rel="noopener">Open vector visualization &#8599;</a>
+        <button id="resetBtn" class="btn btn-ghost btn-block">Reset conversation</button>
+      </div>
     </aside>
 
-    <!-- Chat -->
-    <section class="panel chat">
+    <!-- Center: Interactive Chat OR Integrated Test Matrix (28) -->
+    <section class="panel chat center-panel">
+      <div class="center-tabs-bar">
+        <div class="seg" id="centerViewTabs">
+          <button type="button" data-view="chat" class="active">Interactive Chat</button>
+          <button type="button" data-view="matrix">Test Matrix (<span id="matrixTabCount">28</span>)</button>
+        </div>
+        <span id="centerModeHint" class="hint">Single-turn &amp; multi-turn evaluation with Right Sidebar telemetry</span>
+      </div>
+
       <div id="keyBanner" class="key-banner" hidden>
-        <span><strong>BYO-Key Mode:</strong> This backend has no server API keys set. Paste your Gemini (and optional ElevenLabs) key in Settings to chat.</span>
+        <span><strong>BYO-Key Mode:</strong> This backend has no server API keys set. Paste your Gemini (and optional ElevenLabs) key in Settings to run turns.</span>
         <button id="bannerKeysBtn" type="button" class="btn btn-primary">Open API keys</button>
       </div>
-      <div id="messages" class="messages">
-        <div class="msg msg-system">Ask about Justdial MSME packages, Support Phase 3 &amp; Instant KYC, or JD Genie local quotes. Try a sample query:</div>
-        <div class="sample-prompts">
-          <button type="button" class="sample-chip">What are the 6 capabilities in the JD Sixer Pack?</button>
-          <button type="button" class="sample-chip">Compare Pune solar dealers under ₹65,000/kW</button>
-          <button type="button" class="sample-chip">Qualify lead: Dental clinic in Andheri Mumbai, budget ₹5,000/mo, urgent</button>
-          <button type="button" class="sample-chip">My WhatsApp GST KYC is pending, log a support callback ticket</button>
-          <button type="button" class="sample-chip">Add JD Sixer Pack to cart and calculate annual savings</button>
+
+      <!-- View 1: Interactive Chat -->
+      <div id="chatView" class="view-pane">
+        <div id="skuLauncher" class="sku-launcher">
+          <div class="launcher-controls">
+            <label class="launcher-field">
+              <span>Group / Family</span>
+              <select id="launcherGroup">
+                <option value="all">All (28)</option>
+              </select>
+            </label>
+            <label class="launcher-field launcher-item-wrap">
+              <span>Quick SKU / Service Launcher</span>
+              <select id="launcherItem">
+                <option value="">Select any of 18 Product SKUs or 10 Services...</option>
+              </select>
+            </label>
+          </div>
+          <div id="activeCasePill" class="active-case-pill" hidden></div>
+        </div>
+
+        <div id="messages" class="messages">
+          <div class="msg msg-system">Ask about Justdial MSME packages, Support Phase 3 &amp; Instant KYC, or JD Genie local quotes. Pick an item above or try a sample query:</div>
+          <div class="sample-prompts">
+            <button type="button" class="sample-chip">What are the 6 capabilities in the JD Sixer Pack?</button>
+            <button type="button" class="sample-chip">Compare Pune solar dealers under ₹65,000/kW</button>
+            <button type="button" class="sample-chip">Qualify lead: Dental clinic in Andheri Mumbai, budget ₹5,000/mo, urgent</button>
+            <button type="button" class="sample-chip">My WhatsApp GST KYC is pending, log a support callback ticket</button>
+            <button type="button" class="sample-chip">Add JD Sixer Pack to cart and calculate annual savings</button>
+          </div>
+        </div>
+        <form id="composer" class="composer">
+          <input id="input" type="text" autocomplete="off" placeholder="Type a message or pick an item from Quick Launcher..." />
+          <button class="btn btn-primary" type="submit">Send</button>
+        </form>
+      </div>
+
+      <!-- View 2: Integrated Test Matrix (28) -->
+      <div id="matrixView" class="view-pane" hidden>
+        <div class="matrix-toolbar">
+          <div class="seg" id="mJourneyFilter">
+            <button type="button" data-j="all" class="active">All (28)</button>
+            <button type="button" data-j="consumer">Consumer (4)</button>
+            <button type="button" data-j="merchant">Merchant (18 SKUs)</button>
+            <button type="button" data-j="support">Support (6)</button>
+          </div>
+          <select id="mFamilyFilter" aria-label="Filter by product family">
+            <option value="all">All 5 Families</option>
+          </select>
+          <div class="matrix-actions">
+            <button id="mRunAllBtn" type="button" class="btn btn-primary">Run Visible</button>
+            <button id="mStopBtn" type="button" class="btn btn-ghost" hidden>Stop</button>
+            <button id="mExportCsvBtn" type="button" class="btn btn-ghost">Export CSV</button>
+            <button id="mExportJsonBtn" type="button" class="btn btn-ghost">Export JSON</button>
+          </div>
+        </div>
+
+        <div id="mSummaryBar" class="matrix-summary">
+          <span>Visible: <b id="mSumVisible">0</b></span>
+          <span>Completed: <b id="mSumDone">0</b></span>
+          <span>Passed: <b id="mSumPass">-</b></span>
+          <span>p50 Latency: <b id="mSumLat">-</b></span>
+          <span>Avg Cost: <b id="mSumCost">-</b></span>
+          <span id="mRunState" class="hint">Uses live left-sidebar Model, Knowledge, Top-K &amp; Tools (1.5s pacing).</span>
+        </div>
+
+        <div class="matrix-table-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th>Item &amp; Journey / Family</th>
+                <th>Type</th>
+                <th>MRR (₹)</th>
+                <th>Model</th>
+                <th>Tool Used</th>
+                <th>Unit Economics (₹/turn · ₹/1k · % MRR)</th>
+                <th>Latency &amp; Grounding</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="matrixBody">
+              <tr><td colspan="8" class="empty-row">Loading 28-case matrix from /evals/matrix...</td></tr>
+            </tbody>
+          </table>
         </div>
       </div>
-      <form id="composer" class="composer">
-        <input id="input" type="text" autocomplete="off" placeholder="Type a message..." />
-        <button class="btn btn-primary" type="submit">Send</button>
-      </form>
     </section>
 
-    <!-- Latency -->
-    <aside class="panel latency">
+    <!-- Latency (hidden cleanly when Test Matrix is active) -->
+    <aside id="latencyPanel" class="panel latency">
       <h2>Latency</h2>
       <div class="lat-total"><span id="latTotal">0</span><small>ms total</small></div>
       <div id="latBars" class="lat-bars"></div>
