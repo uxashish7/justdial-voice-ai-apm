@@ -1,12 +1,13 @@
 const LS_BASE = "jd_pg_base", LS_KEYS = "jd_pg_keys";
-const DEFAULT_BASE = window.JD_API_BASE || window.JD_RUNTIME?.DEFAULT_API_BASE ||
-  (location.hostname === "localhost" || location.hostname === "127.0.0.1"
-    ? "http://localhost:8100"
-    : "https://justdial-voice-api-production.up.railway.app");
-if (location.hostname !== "localhost" && location.hostname !== "127.0.0.1" && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
+const IS_LOCAL = location.hostname === "localhost" || location.hostname === "127.0.0.1";
+const DEFAULT_BASE = IS_LOCAL
+  ? "http://127.0.0.1:8100"
+  : (window.JD_API_BASE || window.JD_RUNTIME?.DEFAULT_API_BASE || "https://justdial-voice-api-production.up.railway.app");
+if (!IS_LOCAL && /localhost|127\.0\.0\.1/.test(localStorage.getItem(LS_BASE) || "") && window.JD_API_BASE) {
   localStorage.setItem(LS_BASE, window.JD_API_BASE);
 }
-let BASE = localStorage.getItem(LS_BASE) || DEFAULT_BASE;
+const storedBase = localStorage.getItem(LS_BASE);
+let BASE = (IS_LOCAL && (!storedBase || storedBase === window.JD_API_BASE)) ? DEFAULT_BASE : (storedBase || DEFAULT_BASE);
 const $ = (id) => document.getElementById(id);
 
 const INR_PER_USD = 85.0;
