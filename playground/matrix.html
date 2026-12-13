@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Justdial Voice LLM PM Workbench — Test Matrix</title>
+  <link rel="icon" href="../assets/favicon.svg" />
+  <link rel="stylesheet" href="playground.css" />
+  <script src="runtime-config.js"></script>
+  <link rel="stylesheet" href="matrix.css" />
+</head>
+<body>
+  <header class="pg-top">
+    <div class="brand">Justdial <span>Voice LLM PM Workbench · Test Matrix</span></div>
+    <div class="top-right">
+      <span id="status" class="pill pill-muted">loading...</span>
+      <a class="btn btn-ghost" href="../index.html">&#8592; Justdial Business Hub</a>
+      <button id="settingsBtn" class="btn btn-ghost">API keys</button>
+      <a class="btn btn-ghost" href="playground.html">Playground</a>
+      <a class="btn btn-ghost" href="voice.html">Live Voice</a>
+      <a class="btn btn-ghost" href="hotline.html">Phone Hotline</a>
+      <a class="btn btn-ghost" href="rag.html">RAG Explorer</a>
+      <a class="btn btn-ghost btn-active" href="matrix.html" aria-current="page">Test Matrix</a>
+    </div>
+  </header>
+
+  <main class="matrix-shell">
+    <div id="keyBanner" class="key-banner" hidden>
+      <span><strong>BYO-Key Mode:</strong> Add your Gemini (or OpenAI) key in API keys to execute live Test Matrix turns.</span>
+      <button id="bannerKeysBtn" type="button" class="btn btn-primary">Open API keys</button>
+    </div>
+
+    <!-- 3-Journey Explainer Strip -->
+    <section class="journey-strip" aria-label="3 Justdial Journeys">
+      <article class="j-card j-service">
+        <div class="j-head">
+          <span class="j-badge svc">Platform Services · 4 Cases</span>
+          <strong>1. Consumer Discovery &amp; Lead Gen</strong>
+        </div>
+        <p>JD Genie quotes, 28% AI-qualified leads, Ask Anything &amp; 88888-88888 scale, and Hinglish Tier II/III voice flows.</p>
+      </article>
+      <article class="j-card j-sku">
+        <div class="j-head">
+          <span class="j-badge sku">18 Product SKUs · 5 Families</span>
+          <strong>2. Merchant Growth &amp; Monetization</strong>
+        </div>
+        <p>Every buyable catalog SKU (`jd-free-listing` through `jd-rfq-pro`) benchmarked by API cost vs. monthly MRR (<code>% of MRR</code>).</p>
+      </article>
+      <article class="j-card j-service">
+        <div class="j-head">
+          <span class="j-badge svc">Platform Services · 6 Cases</span>
+          <strong>3. Merchant Activation, Trust &amp; Support</strong>
+        </div>
+        <p>3-Phase AI Support, 600/day WhatsApp Instant KYC OCR, 7-day prepaid billing tickets, JD Trust, Outbound CSAT &amp; Kona/MCP.</p>
+      </article>
+    </section>
+
+    <!-- Controls & Filter Bar -->
+    <section class="panel controls-bar">
+      <div class="bar-row">
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Journey</span>
+          <div class="seg" id="journeyFilter">
+            <button type="button" data-j="all" class="active">All (28)</button>
+            <button type="button" data-j="consumer">Consumer Discovery (4)</button>
+            <button type="button" data-j="merchant">Merchant Growth (18 SKUs)</button>
+            <button type="button" data-j="support">Support &amp; Trust (6)</button>
+          </div>
+        </div>
+
+        <label class="ctrl-group ctrl-inline">
+          <span class="ctrl-lbl">Product Family</span>
+          <select id="familyFilter">
+            <option value="all">All 5 Families</option>
+          </select>
+        </label>
+
+        <label class="ctrl-group ctrl-inline">
+          <span class="ctrl-lbl">Model</span>
+          <select id="model"></select>
+        </label>
+
+        <div class="ctrl-group">
+          <span class="ctrl-lbl">Knowledge</span>
+          <div class="seg" id="knowledge">
+            <button type="button" data-v="rag" class="active">RAG</button>
+            <button type="button" data-v="ragless">RAGless</button>
+          </div>
+        </div>
+
+        <label class="ctrl-group ctrl-switch">
+          <span class="ctrl-lbl">Tools</span>
+          <span class="switch"><input type="checkbox" id="toolsEnabled" checked /><span class="slider"></span></span>
+        </label>
+
+        <div class="ctrl-actions">
+          <button id="runAllBtn" type="button" class="btn btn-primary">Run Visible Rows</button>
+          <button id="stopBtn" type="button" class="btn btn-ghost" hidden>Stop</button>
+          <button id="exportCsvBtn" type="button" class="btn btn-ghost">Export CSV</button>
+          <button id="exportJsonBtn" type="button" class="btn btn-ghost">Export JSON</button>
+        </div>
+      </div>
+
+      <div id="summaryBar" class="summary-bar">
+        <span>Visible: <b id="sumVisible">0</b></span>
+        <span>Completed: <b id="sumDone">0</b></span>
+        <span>Passed: <b id="sumPass">-</b></span>
+        <span>p50 Latency: <b id="sumLat">-</b></span>
+        <span>Avg Est. Cost: <b id="sumCost">-</b></span>
+        <span id="runState" class="hint">Click Run ▶ on any SKU/Service or Run Visible Rows (1.5s pacing).</span>
+      </div>
+    </section>
+
+    <!-- Matrix Table -->
+    <section class="panel matrix-panel">
+      <div class="table-wrap">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th>Item &amp; Journey / Family</th>
+              <th>Type</th>
+              <th>MRR (₹)</th>
+              <th>Model</th>
+              <th>Tool Used</th>
+              <th>Unit Economics (₹/turn · ₹/1k · % MRR)</th>
+              <th>Latency &amp; Grounding</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="matrixBody">
+            <tr><td colspan="8" class="empty-row">Loading canonical 3-journey matrix from backend...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="settings" class="settings">
+    <form method="dialog">
+      <h2>API keys</h2>
+      <p class="hint">Stored in browser localStorage (shared across Playground tabs), sent per request.</p>
+      <label class="field"><span>OpenAI</span><input id="k_openai" type="password" placeholder="sk-..." /></label>
+      <label class="field"><span>Gemini</span><input id="k_gemini" type="password" placeholder="AIza..." /></label>
+      <label class="field"><span>ElevenLabs (optional)</span><input id="k_elevenlabs" type="password" placeholder="sk_..." /></label>
+      <label class="field"><span>Deepgram (optional)</span><input id="k_deepgram" type="password" placeholder="dg-..." /></label>
+      <label class="field"><span>Cartesia (optional)</span><input id="k_cartesia" type="password" placeholder="sk_car_..." /></label>
+      <label class="field"><span>Backend URL</span><input id="apiBase" type="text" /></label>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn btn-ghost">Close</button>
+        <button value="save" class="btn btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="matrix.js"></script>
+</body>
+</html>

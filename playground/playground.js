@@ -575,9 +575,15 @@ function init() {
   } catch {}
   let savedCfg = {};
   try { savedCfg = JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch {}
+  const qp = new URLSearchParams(location.search);
+  const urlPreset = qp.get("preset");
+  const urlQuery = qp.get("q");
+  if (urlQuery && $("input")) $("input").value = urlQuery;
   refreshHealth();
   Promise.all([loadModels(), loadTools()]).then(() => {
-    if (savedCfg.system_prompt) {
+    if (urlPreset && PERSONA_PRESETS[urlPreset]) {
+      applyPreset(urlPreset, true);
+    } else if (savedCfg.system_prompt) {
       setKnowledgeMode(savedCfg.knowledge || "rag");
       if (savedCfg.top_k) { $("topk").value = String(savedCfg.top_k); $("kVal").textContent = String(savedCfg.top_k); }
       if (typeof savedCfg.tools_enabled === "boolean") {

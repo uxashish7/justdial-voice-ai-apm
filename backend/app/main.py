@@ -177,6 +177,26 @@ def tools() -> dict:
     return {"tools": tools_registry.list_tools()}
 
 
+@app.get("/evals/matrix")
+def evals_matrix() -> dict:
+    """Return canonical 3-journey product + operational services test matrix."""
+    path = config.BACKEND_DIR / "evals" / "matrix_cases.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    cases = data.get("cases") or []
+    products = [c for c in cases if c.get("item_type") == "Product SKU"]
+    services = [c for c in cases if c.get("item_type") != "Product SKU"]
+    return {
+        **data,
+        "summary": {
+            "journey_count": len(data.get("journeys") or []),
+            "family_count": len(data.get("families") or []),
+            "product_count": len(products),
+            "service_count": len(services),
+            "total_cases": len(cases),
+        },
+    }
+
+
 @app.get("/cart")
 def cart(session_id: str) -> dict:
     items = cart_store.get(session_id)
