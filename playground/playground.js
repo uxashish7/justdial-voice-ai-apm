@@ -702,6 +702,7 @@ function init() {
     } else {
       applyPreset("msme", true);
     }
+    syncLauncherToJourney({ keepActiveCase: false });
     persistConfig();
   });
   refreshCart();
@@ -715,17 +716,11 @@ const MATRIX_WRITE_OR_MATH = new Set([...MATRIX_WRITE_TOOLS, "cart_total", "annu
 const MATRIX_READ_LOOKUP = new Set(["product_info", "lookup_verified_quotes"]);
 
 function selectJourney(jKey, applyDefaultPreset = true) {
-  state.activeJourney = jKey in JOURNEY_DEFAULT_PRESET ? jKey : "all";
+  state.activeJourney = jKey in JOURNEY_DEFAULT_PRESET ? jKey : "merchant";
   if (applyDefaultPreset && JOURNEY_DEFAULT_PRESET[state.activeJourney]) {
     applyPreset(JOURNEY_DEFAULT_PRESET[state.activeJourney], true);
   }
-  if ($("launcherGroup")) {
-    const mapGrp = { all: "all", consumer: "journey:consumer", merchant: "journey:merchant", support: "journey:support" };
-    if ([...$("launcherGroup").options].some((o) => o.value === mapGrp[state.activeJourney])) {
-      $("launcherGroup").value = mapGrp[state.activeJourney];
-      populateLauncherItems();
-    }
-  }
+  syncLauncherToJourney({ keepActiveCase: false });
   state.matrixFilterJourney = state.activeJourney;
   state.matrixFilterFamily = "all";
   if ($("mFamilyFilter")) $("mFamilyFilter").value = "all";
@@ -770,42 +765,66 @@ function renderActiveCasePill() {
 function populateLauncherGroups() {
   const sel = $("launcherGroup");
   if (!sel) return;
+  const merchantCount = state.matrixCases.filter((c) => c.journey_id === "merchant").length || 18;
   const famOpts = state.matrixFamilies.map((f) => {
     const n = state.matrixCases.filter((c) => c.family_id === f.id).length;
-    return `<option value="family:${escHtml(f.id)}">${escHtml(f.label)} (${n} SKUs)</option>`;
+    return `<option value="family:${escHtml(f.id)}">${escHtml(f.label)} (${n})</option>`;
   }).join("");
   sel.innerHTML =
-    `<option value="all">All (${state.matrixCases.length})</option>` +
-    `<option value="journey:consumer">Consumer Discovery (4)</option>` +
-    `<option value="journey:merchant">Merchant Growth — All 18 SKUs</option>` +
-    famOpts +
-    `<option value="journey:support">Support &amp; Trust (6)</option>`;
+    `<option value="all">All 5 Families (${merchantCount} SKUs)</option>` +
+    famOpts;
 }
 
 function launcherFilteredCases() {
+  if (state.activeJourney !== "merchant") {
+    return state.matrixCases.filter((c) => c.journey_id === state.activeJourney);
+  }
+  const rows = state.matrixCases.filter((c) => c.journey_id === "merchant");
   const grp = $("launcherGroup")?.value || "all";
-  if (grp === "all") return state.matrixCases;
-  if (grp.startsWith("journey:")) return state.matrixCases.filter((c) => c.journey_id === grp.slice(8));
-  if (grp.startsWith("family:")) return state.matrixCases.filter((c) => c.family_id === grp.slice(7));
-  return state.matrixCases;
+  if (grp.startsWith("family:")) return rows.filter((c) => c.family_id === grp.slice(7));
+  return rows;
+}
+
+function syncLauncherToJourney({ keepActiveCase = false } = {}) {
+  const isMerchant = state.activeJourney === "merchant";
+  if ($("launcherGroupWrap")) $("launcherGroupWrap").hidden = !isMerchant;
+  if (!isMerchant && $("launcherGroup")) $("launcherGroup").value = "all";
+  if (!keepActiveCase && state.activeCase && state.activeCase.journey_id !== state.activeJourney) {
+    state.activeCase = null;
+    renderActiveCasePill();
+  }
+  populateLauncherItems();
 }
 
 function populateLauncherItems() {
   const sel = $("launcherItem");
   if (!sel) return;
   const rows = launcherFilteredCases();
+  const isMerchant = state.activeJourney === "merchant";
+  if ($("launcherItemLabel")) {
+    $("launcherItemLabel").textContent = isMerchant
+      ? `Product SKU (${rows.length})`
+      : (state.activeJourney === "consumer"
+        ? `Consumer Service (${rows.length})`
+        : `Support & Trust Service (${rows.length})`);
+  }
+  const placeholder = isMerchant
+    ? `Select any Product SKU (${rows.length})...`
+    : `Select any Service (${rows.length})...`;
   sel.innerHTML =
-    `<option value="">Select any item (${rows.length} available)...</option>` +
+    `<option value="">${placeholder}</option>` +
     rows.map((c) => {
       const tag = c.mrr_inr == null ? "Service" : (Number(c.mrr_inr) === 0 ? "₹0 Free" : `₹${Number(c.mrr_inr).toLocaleString("en-IN")}/mo`);
       return `<option value="${escHtml(c.id)}">${escHtml(c.name)} · ${escHtml(tag)}</option>`;
     }).join("");
+  if (state.activeCase && rows.some((r) => r.id === state.activeCase.id)) {
+    sel.value = state.activeCase.id;
+  }
 }
 
 function activateLauncherCase(caseId, { focusInput = true } = {}) {
   const c = state.matrixCases.find((x) => x.id === caseId);
   if (!c) return null;
-  state.activeCase = c;
   if (c.preset === "hinglish") {
     applyPreset("hinglish", true);
   } else if (c.preset && PERSONA_PRESETS[c.preset]) {
@@ -813,6 +832,15 @@ function activateLauncherCase(caseId, { focusInput = true } = {}) {
   } else if (c.journey_id) {
     selectJourney(c.journey_id, true);
   }
+  state.activeCase = c;
+  if (state.activeJourney === "merchant" && $("launcherGroup")) {
+    const grp = $("launcherGroup").value;
+    if (grp.startsWith("family:") && grp.slice(7) !== c.family_id) {
+      $("launcherGroup").value = "all";
+    }
+  }
+  syncLauncherToJourney({ keepActiveCase: true });
+  if ($("launcherItem")) $("launcherItem").value = c.id;
   renderActiveCasePill();
   const inp = $("input");
   if (inp) {
@@ -841,7 +869,7 @@ async function loadMatrixCatalog() {
         state.familiesOrEmpty().map((f) => `<option value="${escHtml(f.id)}">${escHtml(f.label)}</option>`).join("");
     }
     populateLauncherGroups();
-    populateLauncherItems();
+    syncLauncherToJourney({ keepActiveCase: true });
     renderMatrixTable();
   } catch (e) {
     if ($("matrixBody")) {

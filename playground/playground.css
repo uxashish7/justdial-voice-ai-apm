@@ -199,12 +199,13 @@ small.hint { margin: 0; }
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
   padding: 9px 10px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 7px;
 }
-.launcher-controls { display: flex; gap: 10px; flex-wrap: nowrap; align-items: flex-end; }
+.launcher-controls { display: flex; gap: 10px; flex-wrap: nowrap; align-items: flex-end; min-width: 0; }
 .launcher-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.launcher-field[hidden] { display: none; }
 .launcher-field span { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
-.launcher-field select { padding: 6px 8px; font-size: 12.5px; }
-.launcher-group-wrap { flex: 0 0 40%; }
-.launcher-item-wrap { flex: 1 1 60%; }
+.launcher-field select, .sku-launcher select, .sku-launcher button { width: 100%; min-width: 0; padding: 6px 8px; font-size: 12.5px; }
+.launcher-group-wrap { flex: 0 0 40%; min-width: 0; }
+.launcher-item-wrap { flex: 1 1 0%; min-width: 0; }
 @media (max-width: 680px) {
   .launcher-controls { flex-wrap: wrap; }
   .launcher-group-wrap, .launcher-item-wrap { flex: 1 1 100%; }
