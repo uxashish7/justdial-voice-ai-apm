@@ -22,7 +22,9 @@ const state = {
   session: newSession(),
   compareNext: false,
   activeView: "chat",
-  activeJourney: "all",
+  activeJourney: "merchant",
+  activePreset: "msme",
+  langStyle: "en",
   activeCase: null,
   matrixCases: [],
   matrixFamilies: [],
@@ -300,15 +302,45 @@ function setKnowledgeMode(v) {
   if (v === "rag") refreshRagStatus();
 }
 
+const PRESET_TO_JOURNEY = { genie: "consumer", msme: "merchant", support: "support" };
+const HINGLISH_LAYER =
+  " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
+
 function setActivePresetBtn(key) {
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.preset === key)
   );
 }
 
+function effectivePrompt(presetKey) {
+  const p = PERSONA_PRESETS[presetKey] || PERSONA_PRESETS.msme;
+  if (presetKey === "hinglish") return p.prompt;
+  return state.langStyle === "hinglish" ? `${p.prompt}${HINGLISH_LAYER}` : p.prompt;
+}
+
+function setLangStyle(style, save = true) {
+  state.langStyle = style === "hinglish" ? "hinglish" : "en";
+  document.querySelectorAll("#langStyle button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.v === state.langStyle)
+  );
+  if ($("sysPrompt")) $("sysPrompt").value = effectivePrompt(state.activePreset);
+  if (save) persistConfig(state.activePreset);
+}
+
 function applyPreset(key, save = true) {
   const p = PERSONA_PRESETS[key];
   if (!p) return;
+  if (key === "hinglish") {
+    state.langStyle = "hinglish";
+    state.activePreset = "genie";
+    state.activeJourney = "consumer";
+    document.querySelectorAll("#langStyle button").forEach((b) =>
+      b.classList.toggle("active", b.dataset.v === "hinglish")
+    );
+  } else {
+    state.activePreset = key;
+    state.activeJourney = PRESET_TO_JOURNEY[key] || state.activeJourney;
+  }
   setKnowledgeMode(p.knowledge);
   $("topk").value = String(p.top_k);
   $("kVal").textContent = String(p.top_k);
@@ -318,16 +350,18 @@ function applyPreset(key, save = true) {
   document.querySelectorAll("#toolList input").forEach((c) => {
     c.checked = p.tools_enabled && (!allow || allow.has(c.value));
   });
-  $("sysPrompt").value = p.prompt;
-  setActivePresetBtn(key);
-  if (save) persistConfig(key);
+  $("sysPrompt").value = effectivePrompt(key);
+  setActivePresetBtn(state.activePreset);
+  if (save) persistConfig(key === "hinglish" ? "hinglish" : state.activePreset);
 }
 
 function persistConfig(presetKey = null) {
   const toolsOn = $("toolsEnabled").checked;
   let prev = {};
   try { prev = JSON.parse(localStorage.getItem(CFG_KEY) || "{}"); } catch {}
-  const preset = presetKey ? PERSONA_PRESETS[presetKey] : null;
+  const activeKey = presetKey || state.activePreset;
+  const preset = activeKey ? PERSONA_PRESETS[activeKey] : null;
+  const isHi = state.langStyle === "hinglish" || presetKey === "hinglish";
   const next = {
     ...prev,
     model_key: $("model").value || prev.model_key || "gemini-flash",
@@ -340,15 +374,19 @@ function persistConfig(presetKey = null) {
     system_prompt: $("sysPrompt").value.trim() || null,
     tools_enabled: toolsOn,
     enabled_tools: toolsOn ? enabledToolNames() : [],
-    asr_language: (preset && preset.asr_language) || prev.asr_language || "en",
+    asr_language: isHi ? "auto" : ((preset && preset.asr_language) || prev.asr_language || "en"),
   };
-  if (preset) {
+  if (isHi) {
+    next.asr = "elevenlabs";
+    next.tts = "elevenlabs";
+    next.voice = "Monika (Indian)";
+    next.preset_id = "hinglish";
+  } else if (preset) {
     if (preset.asr) next.asr = preset.asr;
     if (preset.tts) next.tts = preset.tts;
-    if (preset.voice) next.voice = preset.voice;
-    else if (prev.preset_id === "hinglish" && presetKey !== "hinglish" && (!next.tts || next.tts === "elevenlabs")) next.voice = "Monika (Indian)";
+    next.voice = preset.voice || (prev.voice && prev.voice !== "Sarah" ? prev.voice : "Monika (Indian)");
+    next.preset_id = activeKey;
   }
-  if (presetKey) next.preset_id = presetKey;
   localStorage.setItem(CFG_KEY, JSON.stringify(next));
 }
 
@@ -551,11 +589,9 @@ function init() {
     persistConfig();
   });
   document.querySelectorAll("#presetsBar .preset-btn").forEach((b) =>
-    b.addEventListener("click", () => applyPreset(b.dataset.preset, true))
+    b.addEventListener("click", () => selectJourney(b.dataset.journey || "merchant", true))
   );
-  document.querySelectorAll(".sample-chip").forEach((b) =>
-    b.addEventListener("click", () => onSend(b.textContent.trim()))
-  );
+  seg("langStyle", (v) => setLangStyle(v, true));
   const controlsPanel = document.querySelector(".controls");
   controlsPanel.addEventListener("change", () => persistConfig());
   controlsPanel.addEventListener("input", () => persistConfig());
@@ -583,11 +619,6 @@ function init() {
     onSend(v);
   });
 
-  // 3-Journey Strip + Center View Switcher + Quick Launcher + Integrated Test Matrix
-  document.querySelectorAll("#journeyStrip .j-card").forEach((b) =>
-    b.addEventListener("click", () => selectJourney(b.dataset.journey, true))
-  );
-  if ($("journeyClearBtn")) $("journeyClearBtn").addEventListener("click", () => selectJourney("all", true));
   document.querySelectorAll("#centerViewTabs button").forEach((b) =>
     b.addEventListener("click", () => switchCenterView(b.dataset.view))
   );
@@ -660,9 +691,14 @@ function init() {
         const allow = new Set(savedCfg.enabled_tools);
         document.querySelectorAll("#toolList input").forEach((c) => { c.checked = allow.has(c.value); });
       }
+      if (savedCfg.preset_id === "hinglish" || savedCfg.asr_language === "auto") {
+        state.langStyle = "hinglish";
+        document.querySelectorAll("#langStyle button").forEach((b) => b.classList.toggle("active", b.dataset.v === "hinglish"));
+      }
       $("sysPrompt").value = savedCfg.system_prompt;
-      const matched = Object.keys(PERSONA_PRESETS).find((k) => PERSONA_PRESETS[k].prompt === savedCfg.system_prompt);
-      setActivePresetBtn(matched || "");
+      const matched = Object.keys(PRESET_TO_JOURNEY).find((k) => PERSONA_PRESETS[k].prompt === savedCfg.system_prompt || savedCfg.preset_id === k);
+      if (matched) { state.activePreset = matched; state.activeJourney = PRESET_TO_JOURNEY[matched]; }
+      setActivePresetBtn(matched || "msme");
     } else {
       applyPreset("msme", true);
     }
@@ -672,26 +708,14 @@ function init() {
   refreshOps();
 }
 
-// ---- 3-Journey Strip, Quick Launcher & Integrated 28-Case Test Matrix ----
-const JOURNEY_GOALS = {
-  all: "Select a Justdial journey above to align Persona Preset, Quick Launcher, and Test Matrix filters.",
-  consumer: "Journey 1 Goal: Consumer Discovery & Lead Gen — JD Genie verified quotes, 28% AI lead capture, Ask Anything scale & Hinglish voice.",
-  merchant: "Journey 2 Goal: Merchant Growth & Monetization — All 18 buyable Product SKUs across 5 families with AI Cost % of MRR unit economics.",
-  support: "Journey 3 Goal: Merchant Activation, Trust & Support — 3-Phase AI Support, 600/day WhatsApp KYC OCR, 7-day billing tickets, JD Trust & Kona/MCP.",
-};
+// ---- Journeys, Quick Launcher & Integrated 28-Case Test Matrix ----
 const JOURNEY_DEFAULT_PRESET = { consumer: "genie", merchant: "msme", support: "support" };
 const MATRIX_WRITE_TOOLS = new Set(["add_to_cart", "remove_item", "checkout_item", "clear_cart", "checkout", "qualify_and_log_lead", "create_support_ticket"]);
 const MATRIX_WRITE_OR_MATH = new Set([...MATRIX_WRITE_TOOLS, "cart_total", "annual_pricing", "savings_annual_vs_monthly", "sort_products", "top_k_expensive"]);
 const MATRIX_READ_LOOKUP = new Set(["product_info", "lookup_verified_quotes"]);
 
 function selectJourney(jKey, applyDefaultPreset = true) {
-  state.activeJourney = jKey in JOURNEY_GOALS ? jKey : "all";
-  document.querySelectorAll("#journeyStrip .j-card").forEach((b) =>
-    b.classList.toggle("active", b.dataset.journey === state.activeJourney)
-  );
-  if ($("journeyGoalHint")) $("journeyGoalHint").textContent = JOURNEY_GOALS[state.activeJourney];
-  if ($("journeyClearBtn")) $("journeyClearBtn").hidden = state.activeJourney === "all";
-
+  state.activeJourney = jKey in JOURNEY_DEFAULT_PRESET ? jKey : "all";
   if (applyDefaultPreset && JOURNEY_DEFAULT_PRESET[state.activeJourney]) {
     applyPreset(JOURNEY_DEFAULT_PRESET[state.activeJourney], true);
   }
@@ -782,7 +806,13 @@ function activateLauncherCase(caseId, { focusInput = true } = {}) {
   const c = state.matrixCases.find((x) => x.id === caseId);
   if (!c) return null;
   state.activeCase = c;
-  if (c.preset && PERSONA_PRESETS[c.preset]) applyPreset(c.preset, true);
+  if (c.preset === "hinglish") {
+    applyPreset("hinglish", true);
+  } else if (c.preset && PERSONA_PRESETS[c.preset]) {
+    applyPreset(c.preset, true);
+  } else if (c.journey_id) {
+    selectJourney(c.journey_id, true);
+  }
   renderActiveCasePill();
   const inp = $("input");
   if (inp) {

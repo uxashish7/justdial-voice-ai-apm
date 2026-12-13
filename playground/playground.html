@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Justdial Voice LLM PM Workbench — Playground</title>
   <link rel="icon" href="../assets/favicon.svg" />
-  <link rel="stylesheet" href="playground.css" />
+  <link rel="stylesheet" href="playground.css?v=2" />
   <script src="runtime-config.js"></script>
 </head>
 <body>
@@ -22,43 +22,34 @@
     </div>
   </header>
 
-  <!-- 3-Journey Business Context Strip -->
-  <section id="journeyStrip" class="journey-strip-wrap" aria-label="3 Justdial Journeys">
-    <div class="journey-strip">
-      <button type="button" class="j-card j-service" data-journey="consumer">
-        <span class="j-badge svc">Platform Services · 4 Cases</span>
-        <strong>1. Consumer Discovery &amp; Lead Gen</strong>
-        <small>JD Genie quotes, 28% AI-qualified leads, Ask Anything, Hinglish Tier II/III</small>
-      </button>
-      <button type="button" class="j-card j-sku" data-journey="merchant">
-        <span class="j-badge sku">18 Product SKUs · 5 Families</span>
-        <strong>2. Merchant Growth &amp; Monetization</strong>
-        <small>Buyable catalog packages from JD Verified Free Listing to JD Conversational RFQ Booster, benchmarked by API cost vs. monthly MRR</small>
-      </button>
-      <button type="button" class="j-card j-service" data-journey="support">
-        <span class="j-badge svc">Platform Services · 6 Cases</span>
-        <strong>3. Merchant Activation, Trust &amp; Support</strong>
-        <small>3-Phase AI Support, 600/day Instant KYC OCR, 7-day prepaid billing tickets, JD Trust, Outbound CSAT, MCP/Kona</small>
-      </button>
-    </div>
-    <div class="journey-goal-bar">
-      <span id="journeyGoalHint">Select a Justdial journey above to align Persona Preset, Quick Launcher, and Test Matrix filters.</span>
-      <button id="journeyClearBtn" type="button" class="btn btn-ghost mini" hidden>Show all 3 journeys</button>
-    </div>
-  </section>
-
   <main id="pgGrid" class="pg-grid">
     <!-- Controls -->
     <aside class="panel controls">
       <h2>Configuration</h2>
 
       <div class="field">
-        <span>Justdial Persona Presets</span>
+        <span>Justdial Journey</span>
         <div id="presetsBar" class="presets-bar">
-          <button type="button" class="preset-btn active" data-preset="msme"><span>MSME Growth &amp; Smart Assist</span><small>RAG · k=4 · 12 Tools ON</small></button>
-          <button type="button" class="preset-btn" data-preset="support"><span>Support Phase 3 &amp; KYC</span><small>RAG · k=5 · Ticket Tool ON</small></button>
-          <button type="button" class="preset-btn" data-preset="genie"><span>JD Genie Quote Concierge</span><small>RAG · k=4 · 2 Tools ON</small></button>
-          <button type="button" class="preset-btn" data-preset="hinglish"><span>Hinglish Tier II/III Voice</span><small>Auto/Hinglish · RAG · k=4 · 4 Tools ON</small></button>
+          <button type="button" class="preset-btn" data-preset="genie" data-journey="consumer">
+            <span>1. Consumer Discovery &amp; Lead Gen</span>
+            <small>Platform Services · 4 cases · JD Genie &amp; Lead Qual</small>
+          </button>
+          <button type="button" class="preset-btn active" data-preset="msme" data-journey="merchant">
+            <span>2. Merchant Growth &amp; Monetization</span>
+            <small>18 Product SKUs · 5 Families · Cart &amp; ROI</small>
+          </button>
+          <button type="button" class="preset-btn" data-preset="support" data-journey="support">
+            <span>3. Merchant Activation, Trust &amp; Support</span>
+            <small>Platform Services · 6 cases · 3-Phase &amp; KYC</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="field">
+        <span>Voice / Reply Style</span>
+        <div class="seg" id="langStyle">
+          <button type="button" data-v="en" class="active">English</button>
+          <button type="button" data-v="hinglish">Hinglish (Tier II/III)</button>
         </div>
       </div>
 
@@ -70,17 +61,17 @@
       <label class="field">
         <span>Mode</span>
         <div class="seg" id="mode">
-          <button data-v="batch" class="active">Batch</button>
-          <button data-v="stream">Streaming</button>
+          <button type="button" data-v="batch" class="active">Batch</button>
+          <button type="button" data-v="stream">Streaming</button>
         </div>
       </label>
 
       <label class="field">
         <span>Knowledge source</span>
         <div class="seg" id="knowledge">
-          <button data-v="ragless">RAGless</button>
-          <button data-v="rag" class="active">RAG</button>
-          <button data-v="none">None</button>
+          <button type="button" data-v="ragless">RAGless</button>
+          <button type="button" data-v="rag" class="active">RAG</button>
+          <button type="button" data-v="none">None</button>
         </div>
       </label>
       <p class="hint" id="ctxHint">RAG: top-k retrieved chunks are injected (smaller prompt, retrieval latency).</p>
@@ -103,9 +94,9 @@
           <label class="field">
             <span>Response length</span>
             <div class="seg" id="length">
-              <button data-v="low">Low</button>
-              <button data-v="medium" class="active">Medium</button>
-              <button data-v="high">High</button>
+              <button type="button" data-v="low">Low</button>
+              <button type="button" data-v="medium" class="active">Medium</button>
+              <button type="button" data-v="high">High</button>
             </div>
           </label>
           <label class="field">
@@ -119,7 +110,7 @@
           </label>
           <label class="field">
             <span>System prompt</span>
-            <textarea id="sysPrompt" rows="5" placeholder="Leave blank for the default Justdial Voice AI prompt, or pick a Persona Preset above."></textarea>
+            <textarea id="sysPrompt" rows="5" placeholder="Leave blank for the default Justdial Voice AI prompt, or pick a Journey above."></textarea>
           </label>
         </div>
       </details>
@@ -133,8 +124,8 @@
           </div>
           <div id="toolsBox" class="tools-box">
             <div class="tools-actions">
-              <button id="toolAll" class="btn btn-ghost mini">All</button>
-              <button id="toolNone" class="btn btn-ghost mini">None</button>
+              <button id="toolAll" type="button" class="btn btn-ghost mini">All</button>
+              <button id="toolNone" type="button" class="btn btn-ghost mini">None</button>
             </div>
             <div id="toolList" class="tool-list"></div>
           </div>
@@ -142,9 +133,9 @@
       </details>
 
       <div class="sidebar-actions">
-        <button id="inspectBtn" class="btn btn-ghost btn-block">View full context + tokens</button>
+        <button id="inspectBtn" type="button" class="btn btn-ghost btn-block">View full context + tokens</button>
         <a class="btn btn-ghost btn-block" href="rag.html" target="_blank" rel="noopener">Open vector visualization &#8599;</a>
-        <button id="resetBtn" class="btn btn-ghost btn-block">Reset conversation</button>
+        <button id="resetBtn" type="button" class="btn btn-ghost btn-block">Reset conversation</button>
       </div>
     </aside>
 
@@ -167,16 +158,16 @@
       <div id="chatView" class="view-pane">
         <div id="skuLauncher" class="sku-launcher">
           <div class="launcher-controls">
-            <label class="launcher-field">
+            <label class="launcher-field launcher-group-wrap">
               <span>Group / Family</span>
               <select id="launcherGroup">
                 <option value="all">All (28)</option>
               </select>
             </label>
             <label class="launcher-field launcher-item-wrap">
-              <span>Quick SKU / Service Launcher</span>
+              <span>Product / Service (28)</span>
               <select id="launcherItem">
-                <option value="">Select any of 18 Product SKUs or 10 Services...</option>
+                <option value="">Select any SKU or Service (28)...</option>
               </select>
             </label>
           </div>
@@ -184,17 +175,10 @@
         </div>
 
         <div id="messages" class="messages">
-          <div class="msg msg-system">Ask about Justdial MSME packages, Support Phase 3 &amp; Instant KYC, or JD Genie local quotes. Pick an item above or try a sample query:</div>
-          <div class="sample-prompts">
-            <button type="button" class="sample-chip">What are the 6 capabilities in the JD Sixer Pack?</button>
-            <button type="button" class="sample-chip">Compare Pune solar dealers under ₹65,000/kW</button>
-            <button type="button" class="sample-chip">Qualify lead: Dental clinic in Andheri Mumbai, budget ₹5,000/mo, urgent</button>
-            <button type="button" class="sample-chip">My WhatsApp GST KYC is pending, log a support callback ticket</button>
-            <button type="button" class="sample-chip">Add JD Sixer Pack to cart and calculate annual savings</button>
-          </div>
+          <div class="msg msg-system">Select a Justdial Journey on the left or pick any Product SKU / Service above to test tool calls and unit economics.</div>
         </div>
         <form id="composer" class="composer">
-          <input id="input" type="text" autocomplete="off" placeholder="Type a message or pick an item from Quick Launcher..." />
+          <input id="input" type="text" autocomplete="off" placeholder="Type a message or pick an item from Product / Service launcher..." />
           <button class="btn btn-primary" type="submit">Send</button>
         </form>
       </div>
@@ -232,13 +216,13 @@
           <table class="matrix-table">
             <thead>
               <tr>
-                <th>Item &amp; Journey / Family</th>
+                <th>Item &amp; Journey</th>
                 <th>Type</th>
                 <th>MRR (₹)</th>
                 <th>Model</th>
                 <th>Tool Used</th>
-                <th>Unit Economics (₹/turn · ₹/1k · % MRR)</th>
-                <th>Latency &amp; Grounding</th>
+                <th>Unit Economics<br/><small style="font-weight:400;text-transform:none">(₹/turn · ₹/1k · % MRR)</small></th>
+                <th>Latency &amp; Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -263,7 +247,7 @@
           <tr><td>Stream</td><td id="sTtft">-</td><td id="sTotal">-</td></tr>
         </tbody>
       </table>
-      <button id="compareBtn" class="btn btn-ghost btn-block">Compare both on next message</button>
+      <button id="compareBtn" type="button" class="btn btn-ghost btn-block">Compare both on next message</button>
 
       <h3>Unit Economics (Est.)</h3>
       <div id="unitEcon" class="econ-card"><em>Send a message to calculate.</em></div>
@@ -289,7 +273,7 @@
       <label class="field"><span>ElevenLabs API key</span><input id="k_elevenlabs" type="password" placeholder="sk_... (optional; or use Browser ASR/TTS)" /></label>
       <label class="field"><span>Deepgram API key (optional)</span><input id="k_deepgram" type="password" placeholder="dg-..." /></label>
       <label class="field"><span>Cartesia API key (optional)</span><input id="k_cartesia" type="password" placeholder="sk_car_..." /></label>
-      <label class="field"><span>Backend URL</span><input id="apiBase" type="text" placeholder="http://localhost:8100" /></label>
+      <label class="field"><span>Backend URL</span><input id="apiBase" type="text" placeholder="http://127.0.0.1:8100" /></label>
       <div class="dialog-actions">
         <button value="cancel" class="btn btn-ghost">Close</button>
         <button id="saveKeys" value="save" class="btn btn-primary">Save</button>
@@ -302,11 +286,11 @@
     <div class="ctx-head">
       <h2>Context sent to the LLM</h2>
       <div id="ctxTotals" class="ctx-totals"></div>
-      <button id="ctxClose" class="btn btn-ghost mini">Close</button>
+      <button id="ctxClose" type="button" class="btn btn-ghost mini">Close</button>
     </div>
     <div id="ctxBody" class="ctx-body"></div>
   </dialog>
 
-  <script type="module" src="playground.js"></script>
+  <script type="module" src="playground.js?v=2"></script>
 </body>
 </html>
