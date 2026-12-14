@@ -41,7 +41,7 @@ const state = {
   speechEndTs: 0,
   // Web Audio TTS playback + double-talk barge state
   ttsAnalyser: null, ttsBuf: null, queue: [], source: null, playing: false,
-  cancelled: false, streamingTts: false, mode: "batch",
+  cancelled: false, streamingTts: false, mode: "batch", turnGen: 0,
   playStartTs: 0, echoGain: 0.4, bargeFrames: 0, turnStart: 0, firstAudioAt: 0,
   // Gemini Live (Speech-to-Speech) state
   liveWs: null, workletReady: false, liveWorklet: null, liveProc: null, liveGain: null,
@@ -290,37 +290,44 @@ function chatBody(message, mode) {
 }
 
 async function runPipeline(userText, asrMs) {
+  state.turnGen += 1;
+  const myGen = state.turnGen;
   state.cancelled = false;
   state.turnStart = performance.now();
   state.firstAudioAt = 0;
   if ($("asr").value === "browser") stopBrowserASR();  // avoid hearing our own audio
-  if (state.mode === "stream") await pipelineStream(userText, asrMs);
-  else await pipelineBatch(userText, asrMs);
+  if (state.mode === "stream") await pipelineStream(userText, asrMs, myGen);
+  else await pipelineBatch(userText, asrMs, myGen);
 }
 
 // ---- batch: full LLM, then full TTS ----
-async function pipelineBatch(userText, asrMs) {
+async function pipelineBatch(userText, asrMs, myGen = state.turnGen) {
   setPhase("thinking", "thinking...");
   let chat;
   try {
     const r = await fetch(BASE + "/chat", { method: "POST", headers: authHeaders({ "Content-Type": "application/json" }), body: chatBody(userText, "batch") });
     chat = await r.json();
   } catch (e) { setPhase("listening", "chat failed: " + e.message); return; }
+  if (state.cancelled || myGen !== state.turnGen) return;
   if (chat.error) { setPhase("listening", "chat error: " + chat.error); return; }
   state.lastBubble = addMsg("assistant", chat.text);
   setPhase("thinking", "synthesizing voice...");
-  const tts = await synth(chat.text);
-  if (!tts) { resumeListening(); return; }
+  const tts = await synth(chat.text, myGen);
+  if (!tts || state.cancelled || myGen !== state.turnGen) {
+    if (myGen === state.turnGen) resumeListening();
+    return;
+  }
   const lat = { ...chat.latency, asr_ms: asrMs, tts_ms: tts.ms, buffer_ms: Number($("buffer").value) };
   beginSpeaking();
   await new Promise((r) => setTimeout(r, lat.buffer_ms)); // pre-buffer
-  await enqueue(tts.audio);
-  if (state.cancelled) return;
+  if (state.cancelled || myGen !== state.turnGen) return;
+  await enqueue(tts.audio, myGen);
+  if (state.cancelled || myGen !== state.turnGen) return;
   finishTurn(lat, "batch", chat.meta);
 }
 
 // ---- streaming: speak sentence-by-sentence as the LLM writes ----
-async function pipelineStream(userText, asrMs) {
+async function pipelineStream(userText, asrMs, myGen = state.turnGen) {
   setPhase("thinking", "thinking...");
   const bubble = addMsg("assistant", "");
   state.lastBubble = bubble;
@@ -331,17 +338,22 @@ async function pipelineStream(userText, asrMs) {
   let ttsChain = Promise.resolve();
   const flush = async (text) => {
     const t = text.trim();
-    if (!t || state.cancelled) return;
+    if (!t || state.cancelled || myGen !== state.turnGen) return;
     const fs = performance.now();
-    const tts = await synth(t);
-    if (!tts || state.cancelled) return;
+    const tts = await synth(t, myGen);
+    if (!tts || state.cancelled || myGen !== state.turnGen) return;
     if (!firstSentenceTs) { firstSentenceTs = fs; firstSynthMs = performance.now() - fs; }
-    if (!spoke) { spoke = true; beginSpeaking(); await new Promise((r) => setTimeout(r, Number($("buffer").value))); }
-    await enqueue(tts.audio);
+    if (!spoke) {
+      spoke = true;
+      beginSpeaking();
+      await new Promise((r) => setTimeout(r, Number($("buffer").value)));
+      if (state.cancelled || myGen !== state.turnGen) return;
+    }
+    await enqueue(tts.audio, myGen);
   };
   const queueFlush = (text) => {
     const t = text.trim();
-    if (!t || state.cancelled) return;
+    if (!t || state.cancelled || myGen !== state.turnGen) return;
     ttsChain = ttsChain.then(() => flush(t));
   };
   try {
@@ -350,7 +362,7 @@ async function pipelineStream(userText, asrMs) {
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
     for (;;) {
       const { value, done } = await reader.read();
-      if (done || state.cancelled) break;
+      if (done || state.cancelled || myGen !== state.turnGen) break;
       buf += dec.decode(value, { stream: true });
       const parts = buf.split("\n\n"); buf = parts.pop();
       for (const p of parts) {
@@ -373,11 +385,11 @@ async function pipelineStream(userText, asrMs) {
   } catch (e) {
     state.streamingTts = false;
     bubble.textContent = "stream failed: " + e.message;
-    resumeListening();
+    if (myGen === state.turnGen) resumeListening();
     return;
   }
   state.streamingTts = false;
-  if (state.cancelled) return;
+  if (state.cancelled || myGen !== state.turnGen) return;
   if (!spoke) { resumeListening(); return; }
   // TTFA breakdown: only the first sentence's LLM + TTS gate first audio
   const ragMs = (lat0 && lat0.rag_ms) || 0;
@@ -389,7 +401,7 @@ async function pipelineStream(userText, asrMs) {
     tool_ms: toolMs, tts_ms: firstSynthMs, buffer_ms: Number($("buffer").value),
   };
   finishTurn(lat, "stream", meta);
-  if (!state.cancelled && !state.playing && !state.queue.length) resumeListening();
+  if (!state.cancelled && myGen === state.turnGen && !state.playing && !state.queue.length) resumeListening();
 }
 
 function escHtml(s) {
@@ -467,16 +479,19 @@ function finishTurn(lat, mode, meta = null) {
 }
 
 // ---- TTS synth + Web Audio queue playback ----
-async function synth(text) {
+async function synth(text, myGen = state.turnGen) {
+  if (state.cancelled || myGen !== state.turnGen) return null;
   try {
     const lang = ($("asrLang") && $("asrLang").value) || loadSavedCfg().asr_language || "en";
     const r = await fetch(BASE + "/tts", {
       method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ text, provider: $("tts").value, voice: $("voice").value, language: lang }),
     });
-    if (!r.ok) return null;
+    if (!r.ok || state.cancelled || myGen !== state.turnGen) return null;
     const ms = Number(r.headers.get("X-TTS-Ms") || 0);
-    return { audio: await r.arrayBuffer(), ms };
+    const ab = await r.arrayBuffer();
+    if (state.cancelled || myGen !== state.turnGen) return null;
+    return { audio: ab, ms };
   } catch { return null; }
 }
 
@@ -486,12 +501,12 @@ function beginSpeaking() {
   setPhase("speaking", "speaking (talk to interrupt)");
 }
 
-async function enqueue(arrayBuffer) {
-  if (state.cancelled) return;
+async function enqueue(arrayBuffer, myGen = state.turnGen) {
+  if (state.cancelled || myGen !== state.turnGen) return;
   let audioBuf;
   try { audioBuf = await state.ac.decodeAudioData(arrayBuffer.slice(0)); }
   catch { return; }
-  if (state.cancelled) return;
+  if (state.cancelled || myGen !== state.turnGen) return;
   state.queue.push(audioBuf);
   if (!state.playing) playNext();
 }
@@ -511,6 +526,7 @@ function playNext() {
 }
 
 function stopPlayback() {
+  state.turnGen += 1;
   state.cancelled = true;
   state.streamingTts = false;
   state.queue = [];
@@ -947,7 +963,7 @@ const CFG_KEY = "jd_agent_config";
 const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+  "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
 ];
 const HINGLISH_LAYER =
   " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
@@ -958,7 +974,7 @@ const PERSONA_PRESETS = {
     tools_enabled: true,
     enabled_tools: MSME_TOOLS,
     asr_language: "en",
-    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. If a caller shares their business requirement, city, or budget, make sure you have their real name (ask briefly if not provided yet) before calling qualify_and_log_lead to log them in the CRM.",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. For cart checkout, always call prepare_checkout first, read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation. If a caller shares their business requirement, city, or budget, make sure you have their real name (ask briefly if not provided yet) before calling qualify_and_log_lead to log them in the CRM.",
   },
   support: {
     knowledge: "rag",

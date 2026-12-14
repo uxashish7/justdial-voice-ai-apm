@@ -8,6 +8,16 @@ from __future__ import annotations
 _leads: dict[str, list[dict]] = {}
 _tickets: dict[str, list[dict]] = {}
 _phone_verified: dict[str, bool] = {}
+_idempotent: dict[str, dict[tuple, dict]] = {}
+
+
+def get_idempotent(session_id: str, key: tuple) -> dict | None:
+    val = (_idempotent.get(session_id) or {}).get(key)
+    return dict(val) if val else None
+
+
+def save_idempotent(session_id: str, key: tuple, value: dict) -> None:
+    _idempotent.setdefault(session_id, {})[key] = dict(value)
 
 
 def get_leads(session_id: str) -> list[dict]:
@@ -42,3 +52,4 @@ def clear_ops(session_id: str) -> None:
     _leads[session_id] = []
     _tickets[session_id] = []
     _phone_verified.pop(session_id, None)
+    _idempotent.pop(session_id, None)

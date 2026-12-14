@@ -399,7 +399,7 @@
   var V = { on: false, phase: "idle", stream: null, ac: null, an: null, buf: null,
             ttsAn: null, ttsBuf: null, rec: null, chunks: [], lastVoice: 0, noise: 0.01,
             queue: [], src: null, playing: false, cancelled: false, streamingTts: false,
-            echoGain: 0.4, bargeFrames: 0, playTs: 0 };
+            echoGain: 0.4, bargeFrames: 0, playTs: 0, turnGen: 0 };
   var BARGE_GRACE = 140; // let echo coupling converge before judging interruptions
   var START_FRAMES = 3;  // sustained frames of voice before we start recording (rejects taps)
   var BARGE_PRESETS = { off: { en: false, th: 1, fr: 999 }, low: { en: true, th: 0.06, fr: 7 }, medium: { en: true, th: 0.045, fr: 5 }, high: { en: true, th: 0.032, fr: 4 } };
@@ -467,40 +467,42 @@
       var said = (d.text || "").trim();
       if (!isSpeech(said)) { V.phase = "listening"; status("listening..."); return; } // ignored: background noise
       add("u", said);
+      V.turnGen += 1;
+      var myGen = V.turnGen;
       V.cancelled = false; V.streamingTts = true;
       setMic("on", "thinking...");
       var ttsState = { spoke: false };
       var chat = await chatTurn(said, function (sentence) {
-        return speakSentence(sentence, ttsState);
+        return speakSentence(sentence, ttsState, myGen);
       });
       V.streamingTts = false;
-      if (!V.cancelled && (!chat || !ttsState.spoke || (!V.playing && !V.queue.length))) resume();
+      if (!V.cancelled && myGen === V.turnGen && (!chat || !ttsState.spoke || (!V.playing && !V.queue.length))) resume();
     } catch (e) { V.streamingTts = false; V.phase = "listening"; status("error: " + e.message); }
   }
 
   // Sentence-by-sentence streaming TTS via Web Audio + double-talk barge
-  async function speakSentence(text, ttsState) {
-    if (V.cancelled) return;
+  async function speakSentence(text, ttsState, myGen) {
+    if (V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
     var c = cfg(), ab;
     try {
       var r = await fetch(getBase() + "/tts", { method: "POST", headers: authHeaders(true), body: JSON.stringify({ text: text, provider: c.tts, voice: c.voice, language: c.asr_language }) });
-      if (!r.ok || V.cancelled) return;
+      if (!r.ok || V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
       ab = await r.arrayBuffer();
     } catch (e) { return; }
-    if (V.cancelled) return;
+    if (V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
     if (!ttsState.spoke) {
       ttsState.spoke = true;
       await new Promise(function (res) { setTimeout(res, c.buffer); });
-      if (V.cancelled) return;
+      if (V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
       V.phase = "speaking"; V.playTs = performance.now(); V.bargeFrames = 0;
       setMic("spk", "speaking...");
     }
-    await enqueue(ab);
+    await enqueue(ab, myGen);
   }
-  async function enqueue(ab) {
-    if (V.cancelled) return;
+  async function enqueue(ab, myGen) {
+    if (V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
     var b; try { b = await V.ac.decodeAudioData(ab.slice(0)); } catch (e) { return; }
-    if (V.cancelled) return;
+    if (V.cancelled || (myGen !== undefined && myGen !== V.turnGen)) return;
     V.queue.push(b); if (!V.playing) playNext();
   }
   function playNext() {
@@ -511,7 +513,7 @@
     s.onended = function () { V.src = null; playNext(); }; V.src = s;
     if (!V.playTs) V.playTs = performance.now(); s.start();
   }
-  function stopAudio() { V.cancelled = true; V.streamingTts = false; V.queue = []; if (V.src) { try { V.src.onended = null; V.src.stop(); } catch (e) {} V.src = null; } V.playing = false; }
+  function stopAudio() { V.turnGen += 1; V.cancelled = true; V.streamingTts = false; V.queue = []; if (V.src) { try { V.src.onended = null; V.src.stop(); } catch (e) {} V.src = null; } V.playing = false; }
   function bargeIn() {
     stopAudio();
     var last = msgs.querySelectorAll(".nb-a"); if (last.length) last[last.length - 1].classList.add("cancelled");

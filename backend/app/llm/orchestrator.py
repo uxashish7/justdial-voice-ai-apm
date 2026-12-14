@@ -61,6 +61,17 @@ def cancel_last(session_id: str, note: str = "[cancelled by the user]") -> bool:
     return _STORE.annotate_last_assistant(session_id, note)
 
 
+def record_cancelled_turn(session_id: str, user_text: str, partial_assistant: str = "") -> None:
+    """Persist user utterance and interrupted partial reply into _STORE on phone barge-in."""
+    u = (user_text or "").strip()
+    if not u:
+        return
+    p = (partial_assistant or "").strip()
+    note = f"{p} [cancelled by the user]".strip() if p else "[cancelled by the user]"
+    _STORE.append(session_id, "user", u)
+    _STORE.append(session_id, "assistant", note)
+
+
 def _provider_for(model_key: str):
     spec = registry.get_model(model_key)
     return _PROVIDERS[spec.provider], spec

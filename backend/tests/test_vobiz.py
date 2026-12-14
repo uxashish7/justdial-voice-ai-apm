@@ -370,6 +370,121 @@ class VobizStreamTests(unittest.TestCase):
         for _, turn_kw in synth_calls[1:]:
             self.assertEqual(turn_kw["language"], "hi")
 
+    def test_cascaded_stream_turn_gen_drops_stale_audio_and_records_cancelled_turn(self) -> None:
+        import asyncio
+        from app.llm import orchestrator
+        from app.tools import cart_store
+        from app.telephony import cascaded_stream
+
+        sid = "tel-barge-mem-1"
+        orchestrator.reset_session(sid)
+        cart_store.clear(sid)
+
+        class _FakeWs:
+            def __init__(self) -> None:
+                self.sent: list[dict] = []
+
+            async def send_json(self, obj: dict) -> None:
+                self.sent.append(obj)
+
+        ws = _FakeWs()
+        sess = cascaded_stream.CascadedStreamSession(
+            vobiz_ws=ws,
+            stream_id="STR-BARGE",
+            canon_sid="CALL-BARGE",
+            session_id=sid,
+            ctx={"preset": "msme", "asr_provider": "elevenlabs", "tts_provider": "elevenlabs"},
+            keys={"gemini": "g-key", "elevenlabs": "el-key"},
+            presets=vobiz_bridge._PHONE_PRESETS,
+            phone_rules=vobiz_bridge._PHONE_RULES,
+            append_log=lambda *_: None,
+            put_meta=lambda *_: None,
+            est_cost_fn=lambda *_: 0.0,
+        )
+
+        async def _scenario() -> None:
+            # 1. Stale turn_gen must send 0 playAudio chunks
+            sess._turn_gen = 2
+            chunks = await sess._send_play_audio(b"\x01\x02" * 1200, turn_gen=1)
+            self.assertEqual(chunks, 0)
+            self.assertEqual(ws.sent, [])
+
+            # 2. Cancelling an in-flight turn records partial text + "[cancelled by the user]"
+            async def slow_stream(req):
+                yield {"type": "delta", "text": "JD Sixer Pack starts at"}
+                await asyncio.sleep(5.0)
+
+            with patch.object(cascaded_stream.asr_service, "transcribe", return_value={"text": "Tell me Sixer Pack price", "asr_ms": 50.0}), \
+                 patch.object(cascaded_stream, "run_stream", side_effect=slow_stream), \
+                 patch.object(cascaded_stream.tts_service, "synthesize", return_value={"audio": b"\x01\x02" * 600, "tts_ms": 20.0}):
+                sess._turn_gen += 1
+                gen = sess._turn_gen
+                sess._active_turn = asyncio.create_task(sess._run_turn(b"\x00\x00" * 4800, turn_gen=gen))
+                await asyncio.sleep(0.05)
+                await sess._cancel_active_turn()
+                self.assertEqual(sess._turn_gen, gen + 1)
+
+        asyncio.run(_scenario())
+        hist = orchestrator._STORE.get(sid).turns
+        self.assertEqual(len(hist), 2)
+        self.assertEqual(hist[0].role, "user")
+        self.assertEqual(hist[0].content, "Tell me Sixer Pack price")
+        self.assertEqual(hist[1].role, "assistant")
+        self.assertEqual(hist[1].content, "JD Sixer Pack starts at [cancelled by the user]")
+
+    def test_cascaded_stream_truthful_waiting_cue_cached_and_spoken_on_slow_turn(self) -> None:
+        import asyncio
+        from app.telephony import cascaded_stream
+
+        class _FakeWs:
+            def __init__(self) -> None:
+                self.sent: list[dict] = []
+
+            async def send_json(self, obj: dict) -> None:
+                self.sent.append(obj)
+
+        ws = _FakeWs()
+        sess = cascaded_stream.CascadedStreamSession(
+            vobiz_ws=ws,
+            stream_id="STR-CUE",
+            canon_sid="CALL-CUE",
+            session_id="tel-cue-1",
+            ctx={"preset": "msme", "lang_style": "hinglish", "asr_language": "auto", "asr_provider": "elevenlabs", "tts_provider": "elevenlabs"},
+            keys={"gemini": "g-key", "elevenlabs": "el-key"},
+            presets=vobiz_bridge._PHONE_PRESETS,
+            phone_rules=vobiz_bridge._PHONE_RULES,
+            append_log=lambda *_: None,
+            put_meta=lambda *_: None,
+            est_cost_fn=lambda *_: 0.0,
+        )
+        synth_phrases: list[tuple[str, str]] = []
+
+        def fake_synth(text, **kwargs):
+            synth_phrases.append((text, kwargs.get("language", "")))
+            return {"audio": b"\x03\x04" * 600, "tts_ms": 20.0}
+
+        async def slow_then_reply(req):
+            await asyncio.sleep(0.08)
+            yield {"type": "delta", "text": "नमस्ते! यह रहा जवाब।"}
+            yield {"type": "done", "latency": {"rag_ms": 5.0}, "meta": {"prompt_tokens": 100, "tool_calls": []}}
+
+        async def _scenario() -> None:
+            with patch.object(cascaded_stream, "_WAIT_CUE_DELAY_SEC", 0.02), \
+                 patch.object(cascaded_stream.asr_service, "transcribe", return_value={"text": "Price batao", "asr_ms": 40.0}), \
+                 patch.object(cascaded_stream, "run_stream", side_effect=slow_then_reply), \
+                 patch.object(cascaded_stream.tts_service, "synthesize", side_effect=fake_synth):
+                # Warm cue twice to confirm in-memory session cache synthesizes once
+                await sess._get_waiting_cue_audio("elevenlabs", "el-key", "hi", "Monika (Indian)")
+                await sess._get_waiting_cue_audio("elevenlabs", "el-key", "hi", "Monika (Indian)")
+                sess._turn_gen += 1
+                await sess._run_turn(b"\x00\x00" * 4800, turn_gen=sess._turn_gen)
+
+        asyncio.run(_scenario())
+        cue_calls = [c for c in synth_phrases if "एक सेकंड, मैं चेक कर रही हूँ" in c[0]]
+        self.assertEqual(len(cue_calls), 1)
+        self.assertEqual(cue_calls[0][1], "hi")
+        self.assertGreaterEqual(len(ws.sent), 2)  # cue audio + reply audio
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,7 @@ const LIVE_VOICES = ["Aoede", "Puck", "Charon", "Kore", "Fenrir"];
 const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+  "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
 ];
 const HINGLISH_LAYER =
   " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
@@ -38,7 +38,7 @@ const PRESETS = {
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
-    prompt: "You are Justdial's Merchant Growth Voice Advisor. Help Indian MSMEs with packages (JD Sixer Pack, Smart Assist, JD Verified), pricing, annual savings, cart actions, and lead logging (make sure you have the caller's real name before calling qualify_and_log_lead).",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Help Indian MSMEs with packages (JD Sixer Pack, Smart Assist, JD Verified), pricing, annual savings, cart actions, and lead logging. For cart checkout, always call prepare_checkout first, read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation (and make sure you have the caller's real name before calling qualify_and_log_lead).",
   },
   support: {
     knowledge: "rag",

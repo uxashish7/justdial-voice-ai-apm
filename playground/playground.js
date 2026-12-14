@@ -241,7 +241,7 @@ const CFG_KEY = "jd_agent_config";
 const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-  "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+  "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
 ];
 
 const PERSONA_PRESETS = {
@@ -251,7 +251,7 @@ const PERSONA_PRESETS = {
     tools_enabled: true,
     enabled_tools: MSME_TOOLS,
     asr_language: "en",
-    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. If a caller shares their business requirement, city, or budget, make sure you have their real name (ask briefly if not provided yet) before calling qualify_and_log_lead to log them in the CRM.",
+    prompt: "You are Justdial's Merchant Growth Voice Advisor. Mission: help Indian MSMEs be discovered and transact seamlessly. Keep replies concise (2–3 spoken sentences max), natural for voice—no markdown tables, bullet lists, or code blocks. Context rule: answer basic company facts from context and use retrieved RAG knowledge for product features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, or cart totals in your head—always call the pricing, savings, sorting, cart, or lead-qualification tools. For cart checkout, always call prepare_checkout first, read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation. If a caller shares their business requirement, city, or budget, make sure you have their real name (ask briefly if not provided yet) before calling qualify_and_log_lead to log them in the CRM.",
   },
   support: {
     knowledge: "rag",

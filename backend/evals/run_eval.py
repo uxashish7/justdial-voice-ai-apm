@@ -51,13 +51,13 @@ MODEL_PRICING_USD_PER_M = {
 MSME_TOOLS = [
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
     "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-    "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+    "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
 ]
 
 WRITE_OR_MATH_TOOLS = {
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
     "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-    "clear_cart", "checkout", "qualify_and_log_lead", "create_support_ticket",
+    "clear_cart", "prepare_checkout", "checkout", "qualify_and_log_lead", "create_support_ticket",
 }
 WRITE_TOOLS = {
     "add_to_cart", "remove_item", "checkout_item",
@@ -75,7 +75,9 @@ PRESETS = {
             "answer basic company facts from context and use retrieved RAG knowledge for product "
             "features or KYC/policies. Tool rule: NEVER calculate prices, annual savings, rankings, "
             "or cart totals in your head—always call the pricing, savings, sorting, cart, or "
-            "lead-qualification tools. If a caller shares their business requirement, city, or "
+            "lead-qualification tools. For cart checkout, always call prepare_checkout first, "
+            "read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation. "
+            "If a caller shares their business requirement, city, or "
             "budget, call qualify_and_log_lead to log them in the CRM."
         ),
     },

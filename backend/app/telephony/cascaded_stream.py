@@ -20,7 +20,7 @@ from fastapi import WebSocket
 
 from app import audio
 from app.asr import service as asr_service
-from app.llm.orchestrator import ChatRequest, run_stream
+from app.llm.orchestrator import ChatRequest, cancel_last, record_cancelled_turn, run_stream
 from app.tools import jd_ops_store
 from app.tts import service as tts_service
 
@@ -29,6 +29,7 @@ logger = logging.getLogger(__name__)
 _IN_SAMPLE_RATE = 16000
 _IN_BYTES_PER_SEC = _IN_SAMPLE_RATE * 2
 _OUT_BYTES_PER_SEC = 24000 * 2
+_WAIT_CUE_DELAY_SEC = 1.8
 _SENTENCE_RE = re.compile(r"[^.!?।]*[.!?।]+(?:\s|$)")
 _BARGE_RMS = {"off": 1e9, "low": 1800.0, "medium": 1050.0, "high": 650.0}
 
@@ -78,11 +79,17 @@ class CascadedStreamSession:
         self._playback_until = 0.0
         self._play_started_at = 0.0
         self._barge_ins = 0
+        self._turn_gen = 0
+        self._waiting_cue_cache: dict[tuple[str, str, str], bytes] = {}
+        self._cue_lock = asyncio.Lock()
 
     async def _send_play_audio(
-        self, pcm_24k: bytes, on_first_chunk: Callable[[], None] | None = None
+        self,
+        pcm_24k: bytes,
+        on_first_chunk: Callable[[], None] | None = None,
+        turn_gen: int | None = None,
     ) -> int:
-        if not pcm_24k:
+        if not pcm_24k or (turn_gen is not None and turn_gen != self._turn_gen):
             return 0
         now = time.perf_counter()
         if not self._play_started_at or now > self._playback_until:
@@ -90,8 +97,12 @@ class CascadedStreamSession:
         self._playback_until = max(self._playback_until, now) + (len(pcm_24k) / _OUT_BYTES_PER_SEC)
         chunks = 0
         for i in range(0, len(pcm_24k), self.play_chunk_bytes):
+            if turn_gen is not None and turn_gen != self._turn_gen:
+                break
             chunk_b64 = base64.b64encode(pcm_24k[i : i + self.play_chunk_bytes]).decode("ascii")
             async with self._ws_send_lock:
+                if turn_gen is not None and turn_gen != self._turn_gen:
+                    break
                 await self.vobiz_ws.send_json({
                     "event": "playAudio",
                     "streamId": self.stream_id,
@@ -140,7 +151,10 @@ class CascadedStreamSession:
         tts_key: str,
         lang: str,
         on_first_chunk: Callable[[], None] | None = None,
+        turn_gen: int | None = None,
     ) -> tuple[float, int]:
+        if turn_gen is not None and turn_gen != self._turn_gen:
+            return 0.0, 0
         res = await asyncio.to_thread(
             tts_service.synthesize,
             text,
@@ -150,8 +164,44 @@ class CascadedStreamSession:
             language=lang,
             output_format="pcm_24000",
         )
-        chunks = await self._send_play_audio(res.get("audio") or b"", on_first_chunk=on_first_chunk)
+        if turn_gen is not None and turn_gen != self._turn_gen:
+            return 0.0, 0
+        chunks = await self._send_play_audio(
+            res.get("audio") or b"", on_first_chunk=on_first_chunk, turn_gen=turn_gen
+        )
         return float(res.get("tts_ms") or 0.0), chunks
+
+    async def _get_waiting_cue_audio(
+        self, tts_prov: str, tts_key: str, tts_lang: str, voice: str | None
+    ) -> bytes:
+        cache_key = (tts_prov, tts_lang, str(voice or ""))
+        cached = self._waiting_cue_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        async with self._cue_lock:
+            cached = self._waiting_cue_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            phrase = (
+                "एक सेकंड, मैं चेक कर रही हूँ।"
+                if tts_lang == "hi"
+                else "One moment, checking that now."
+            )
+            try:
+                res = await asyncio.to_thread(
+                    tts_service.synthesize,
+                    phrase,
+                    provider=tts_prov,
+                    voice=voice,
+                    api_key=tts_key,
+                    language=tts_lang,
+                    output_format="pcm_24000",
+                )
+                pcm = bytes(res.get("audio") or b"")
+            except Exception:
+                pcm = b""
+            self._waiting_cue_cache[cache_key] = pcm
+            return pcm
 
     def _is_hinglish(self, preset_key: str, asr_lang: str) -> bool:
         prompt = str(self.ctx.get("system_prompt") or "").lower()
@@ -167,6 +217,7 @@ class CascadedStreamSession:
         tts_prov, tts_key = self._pick_tts()
         if not tts_prov:
             return
+        my_gen = self._turn_gen
         is_hi_mode = self._is_hinglish(preset_key, lang)
         tts_lang = "hi" if is_hi_mode else "en"
         if is_hi_mode:
@@ -174,11 +225,12 @@ class CascadedStreamSession:
         else:
             greeting = "Namaste! Welcome to Justdial Voice AI. How can I help you today?"
         try:
-            await self._synth_and_stream(greeting, tts_prov, voice, tts_key, tts_lang)
+            await self._synth_and_stream(greeting, tts_prov, voice, tts_key, tts_lang, turn_gen=my_gen)
         except Exception:
             logger.exception("CascadedStream greeting TTS failed for %s", self.canon_sid)
 
-    async def _run_turn(self, pcm_16k: bytes, vad_wait_ms: float = 0.0) -> None:
+    async def _run_turn(self, pcm_16k: bytes, vad_wait_ms: float = 0.0, turn_gen: int | None = None) -> None:
+        my_gen = self._turn_gen if turn_gen is None else turn_gen
         t0 = time.perf_counter()
         asr_prov, asr_key = self._pick_asr()
         tts_prov, tts_key = self._pick_tts()
@@ -274,6 +326,18 @@ class CascadedStreamSession:
         first_sentence_at = 0.0
         first_audio_sent_at = 0.0
         audio_chunks = 0
+        stream_completed = False
+        cancel_recorded = False
+
+        def _mark_cancelled() -> None:
+            nonlocal cancel_recorded
+            if cancel_recorded:
+                return
+            cancel_recorded = True
+            if stream_completed:
+                cancel_last(self.session_id)
+            else:
+                record_cancelled_turn(self.session_id, user_text, "".join(acc))
 
         tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -286,13 +350,13 @@ class CascadedStreamSession:
 
             while True:
                 sent = await tts_queue.get()
-                if sent is None:
+                if sent is None or my_gen != self._turn_gen:
                     break
                 try:
                     t_ms, n_chunks = await self._synth_and_stream(
-                        sent, tts_prov, voice, tts_key, tts_lang, on_first_chunk=_mark_first
+                        sent, tts_prov, voice, tts_key, tts_lang, on_first_chunk=_mark_first, turn_gen=my_gen
                     )
-                    if not first_tts_ms:
+                    if not first_tts_ms and n_chunks > 0:
                         first_tts_ms = round(t_ms, 2)
                     audio_chunks += n_chunks
                 except asyncio.CancelledError:
@@ -300,10 +364,25 @@ class CascadedStreamSession:
                 except Exception as exc:
                     logger.warning("Sentence TTS failed (%s): %s", tts_prov, exc)
 
+        async def _waiting_cue_watcher() -> None:
+            try:
+                await asyncio.sleep(_WAIT_CUE_DELAY_SEC)
+                if not first_audio_sent_at and my_gen == self._turn_gen:
+                    cue_pcm = await self._get_waiting_cue_audio(tts_prov, tts_key, tts_lang, voice)
+                    if not first_audio_sent_at and my_gen == self._turn_gen and cue_pcm:
+                        await self._send_play_audio(cue_pcm, turn_gen=my_gen)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                return
+
         tts_worker = asyncio.create_task(_tts_consumer())
+        cue_worker = asyncio.create_task(_waiting_cue_watcher())
         t_llm_start = time.perf_counter()
         try:
             async for ev in run_stream(req):
+                if my_gen != self._turn_gen:
+                    break
                 et = ev.get("type")
                 if et == "delta":
                     delta = ev.get("text") or ""
@@ -320,21 +399,32 @@ class CascadedStreamSession:
                                 first_sentence_at = time.perf_counter()
                             await tts_queue.put(sent)
                 elif et == "done":
+                    stream_completed = True
                     meta = ev.get("meta") or {}
                     lat0 = ev.get("latency") or {}
                 elif et == "error":
                     err_msg = ev.get("error") or "LLM stream error"
             tail = pending.strip()
-            if tail:
+            if tail and not err_msg and my_gen == self._turn_gen:
                 if not first_sentence_at:
                     first_sentence_at = time.perf_counter()
                 await tts_queue.put(tail)
+        except asyncio.CancelledError:
+            tts_worker.cancel()
+            cue_worker.cancel()
+            _mark_cancelled()
+            raise
         finally:
+            if not cue_worker.done():
+                cue_worker.cancel()
             await tts_queue.put(None)
             try:
                 await tts_worker
             except asyncio.CancelledError:
                 tts_worker.cancel()
+                if not cue_worker.done():
+                    cue_worker.cancel()
+                _mark_cancelled()
                 raise
 
         reply_text = "".join(acc).strip()
@@ -390,6 +480,7 @@ class CascadedStreamSession:
         })
 
     async def _cancel_active_turn(self) -> None:
+        self._turn_gen += 1
         if self._active_turn and not self._active_turn.done():
             self._active_turn.cancel()
             try:
@@ -421,6 +512,15 @@ class CascadedStreamSession:
         })
 
         self._active_turn = asyncio.create_task(self._play_greeting(preset_key, asr_lang, voice))
+        cue_warmup = (
+            asyncio.create_task(
+                self._get_waiting_cue_audio(
+                    tts_prov, self._pick_tts()[1], "hi" if self._is_hinglish(preset_key, asr_lang) else "en", voice
+                )
+            )
+            if tts_prov
+            else None
+        )
 
         noise_samples: list[float] = []
         noise_floor = 120.0
@@ -439,9 +539,13 @@ class CascadedStreamSession:
             vad_wait = max(0.0, (time.perf_counter() - last_voice_ts) * 1000.0) if last_voice_ts else 0.0
             pcm = bytes(utt_buf)
             utt_buf.clear()
-            # Minimum 250 ms utterance avoids triggering ASR on clicks/coughs
-            if len(pcm) >= int(_IN_BYTES_PER_SEC * 0.25):
-                self._active_turn = asyncio.create_task(self._run_turn(pcm, vad_wait_ms=vad_wait))
+            # Minimum 300 ms utterance avoids triggering ASR on micro-acknowledgements
+            if len(pcm) >= int(_IN_BYTES_PER_SEC * 0.30):
+                self._turn_gen += 1
+                my_gen = self._turn_gen
+                self._active_turn = asyncio.create_task(
+                    self._run_turn(pcm, vad_wait_ms=vad_wait, turn_gen=my_gen)
+                )
 
         try:
             while True:
@@ -463,7 +567,7 @@ class CascadedStreamSession:
                     continue
                 ev_type = ev.get("event")
                 if ev_type == "stop":
-                    if recording and len(utt_buf) >= int(_IN_BYTES_PER_SEC * 0.25):
+                    if recording and len(utt_buf) >= int(_IN_BYTES_PER_SEC * 0.30):
                         _launch_utterance()
                     break
                 if ev_type != "media":
@@ -491,7 +595,7 @@ class CascadedStreamSession:
                     in_grace = (now - self._play_started_at) < 0.35 if self._play_started_at else False
                     if barge_mode != "off" and not in_grace and level > barge_thresh:
                         barge_frames += 1
-                        if barge_frames >= 3:
+                        if barge_frames >= 4:
                             barge_frames = 0
                             self._barge_ins += 1
                             await self._cancel_active_turn()
@@ -525,6 +629,8 @@ class CascadedStreamSession:
                     elif (now - last_voice_ts) >= endpoint_sec:
                         _launch_utterance()
         finally:
+            if cue_warmup and not cue_warmup.done():
+                cue_warmup.cancel()
             if self._active_turn and not self._active_turn.done():
                 try:
                     await asyncio.wait_for(self._active_turn, timeout=2.0)

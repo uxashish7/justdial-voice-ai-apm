@@ -77,7 +77,7 @@ _BG_TASKS: set[asyncio.Task[Any]] = set()
 _MSME_TOOLS = [
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
     "sort_products", "top_k_expensive", "remove_item", "checkout_item",
-    "clear_cart", "checkout", "product_info", "qualify_and_log_lead",
+    "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
 ]
 
 _PHONE_PRESETS: dict[str, dict[str, Any]] = {
@@ -89,7 +89,8 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
         "prompt": (
             "You are Justdial's Merchant Growth Voice Advisor. Help Indian MSMEs with "
             "packages (JD Sixer Pack, Smart Assist, JD Verified), pricing, annual savings, "
-            "cart actions, and lead logging."
+            "cart actions, and lead logging. For cart checkout, always call prepare_checkout "
+            "first, read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation."
         ),
     },
     "support": {
@@ -134,6 +135,7 @@ _PHONE_RULES = (
     "Use retrieved Justdial RAG knowledge and read-only tools immediately. "
     "Before calling qualify_and_log_lead, make sure you have the caller's real name (ask briefly if not provided yet)—never use generic placeholders like 'Caller' or 'ग्राहक'. "
     "Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'. "
+    "For cart checkout, always call prepare_checkout first, read the ₹ total to the user, and call checkout(draft_id) only after explicit confirmation. "
     "Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
     "ask the caller for their 4-digit caller PIN (NEVER guess or quote any example digits like 1234) and call verify_caller_pin first, "
     "converting any spoken Hindi/English number words into 4 digits. "

@@ -62,7 +62,25 @@ TOOLS: tuple[ToolSpec, ...] = (
              _schema({"product": {"type": "string"}, "tier": {"type": "string"}}, ["product"]),
              H.checkout_item, True),
     ToolSpec("clear_cart", "Remove all items from the cart.", _NONE, H.clear_cart, True),
-    ToolSpec("checkout", "Check out the entire cart.", _NONE, H.checkout, True),
+    ToolSpec(
+        "prepare_checkout",
+        "Prepare a checkout draft with itemized ₹ monthly and annual totals for user review before final confirmation.",
+        _NONE,
+        H.prepare_checkout,
+        True,
+    ),
+    ToolSpec(
+        "checkout",
+        "Commit and place the order for an approved checkout draft_id (obtained from prepare_checkout) after explicit user confirmation.",
+        _schema({
+            "draft_id": {
+                "type": "string",
+                "description": "The JD-DRF-... draft_id returned by prepare_checkout and confirmed by the user.",
+            },
+        }),
+        H.checkout,
+        True,
+    ),
     ToolSpec("product_info", "Look up a product's tiers, prices, and details.",
              _schema({"product": {"type": "string"}}, ["product"]),
              H.product_info, False),
@@ -153,22 +171,43 @@ def gemini_schema(specs: list[ToolSpec]) -> list[dict]:
 def dispatch(name: str, args: dict, session_id: str) -> dict:
     spec = _BY_NAME.get(name)
     if not spec:
-        return {"error": f"Unknown tool '{name}'."}
+        return {"status": "not_found", "error": f"Unknown tool '{name}'."}
     if (
         session_id.startswith("tel-")
         and name in _PHONE_PROTECTED_TOOLS
         and not ops.is_phone_verified(session_id)
     ):
         return {
+            "status": "auth_required",
             "auth_required": True,
             "error": "Caller PIN required. Ask the caller for their 4-digit caller PIN (without guessing any example digits) and call verify_caller_pin first.",
         }
+    if args is not None and not isinstance(args, dict):
+        return {"status": "invalid_argument", "error": f"Arguments for {name} must be a JSON object."}
     kwargs = dict(args or {})
+    allowed = set((spec.parameters.get("properties") or {}).keys())
+    unknown = sorted(set(kwargs.keys()) - allowed)
+    if unknown:
+        return {
+            "status": "invalid_argument",
+            "error": f"Unknown argument(s) for {name}: {', '.join(unknown)}.",
+        }
+    required = spec.parameters.get("required") or []
+    missing = [
+        k for k in required
+        if kwargs.get(k) is None or (isinstance(kwargs.get(k), str) and not kwargs.get(k).strip())
+    ]
+    if missing:
+        return {
+            "status": "missing_field",
+            "missing_field": missing[0],
+            "error": f"Missing required argument(s) for {name}: {', '.join(missing)}.",
+        }
     try:
         if spec.needs_session:
             return spec.handler(session_id, **kwargs)
         return spec.handler(**kwargs)
     except TypeError as e:
-        return {"error": f"Bad arguments for {name}: {e}"}
+        return {"status": "invalid_argument", "error": f"Bad arguments for {name}: {e}"}
     except Exception as e:  # never crash the turn on a tool error
-        return {"error": f"Tool {name} failed: {e}"}
+        return {"status": "error", "error": f"Tool {name} failed: {e}"}

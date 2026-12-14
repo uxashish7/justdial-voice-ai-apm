@@ -7,16 +7,49 @@ Operations return new lists (no in-place mutation) and store the new list.
 """
 from __future__ import annotations
 
+import time
+
 _carts: dict[str, list[dict]] = {}
+_revisions: dict[str, int] = {}
+_drafts: dict[str, dict[str, dict]] = {}
+_committed_drafts: dict[str, dict[str, dict]] = {}
 
 
 def get(session_id: str) -> list[dict]:
     return list(_carts.get(session_id, []))
 
 
+def get_revision(session_id: str) -> int:
+    return int(_revisions.get(session_id, 0))
+
+
 def _set(session_id: str, items: list[dict]) -> list[dict]:
     _carts[session_id] = items
+    _revisions[session_id] = get_revision(session_id) + 1
     return list(items)
+
+
+def create_draft(session_id: str, draft: dict, ttl_sec: float = 300.0) -> dict:
+    stored = {**draft, "expires_at": time.time() + ttl_sec}
+    _drafts.setdefault(session_id, {})[stored["draft_id"]] = stored
+    return dict(stored)
+
+
+def get_draft(session_id: str, draft_id: str) -> dict | None:
+    d = (_drafts.get(session_id) or {}).get(draft_id)
+    return dict(d) if d else None
+
+
+def get_committed_draft(session_id: str, draft_id: str) -> dict | None:
+    c = (_committed_drafts.get(session_id) or {}).get(draft_id)
+    return dict(c) if c else None
+
+
+def save_committed_draft(session_id: str, draft_id: str, result: dict) -> None:
+    _committed_drafts.setdefault(session_id, {})[draft_id] = dict(result)
+    if session_id in _drafts:
+        _drafts[session_id].pop(draft_id, None)
+    clear(session_id)
 
 
 def clear(session_id: str) -> list[dict]:
