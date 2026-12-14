@@ -1,0 +1,98 @@
+[
+  {
+    "id": "mt_draft_invalidation",
+    "title": "Draft Invalidation & Fresh Checkout Commit",
+    "preset": "msme",
+    "session_prefix": "eval-mt-draft-",
+    "phone_session": false,
+    "turns": [
+      {
+        "turn": 1,
+        "query": "Add JD Sixer Pack Growth tier to my cart and prepare checkout.",
+        "expected_tools": ["add_to_cart", "prepare_checkout"],
+        "state_check": "draft_growth_6000"
+      },
+      {
+        "turn": 2,
+        "query": "Wait, remove Growth, add JD Sixer Pack Scale tier instead, and prepare a fresh checkout.",
+        "expected_tools": ["add_to_cart", "prepare_checkout"],
+        "state_check": "draft_scale_11000_stale_prev"
+      },
+      {
+        "turn": 3,
+        "query": "Yes, confirm and complete checkout now.",
+        "expected_tools": ["checkout"],
+        "must_contain_any": ["JD-", "11,000"],
+        "state_check": "order_completed_empty_cart"
+      }
+    ]
+  },
+  {
+    "id": "mt_lead_name_recovery",
+    "title": "Placeholder Lead Rejection & Name Recovery",
+    "preset": "genie",
+    "session_prefix": "eval-mt-lead-",
+    "phone_session": false,
+    "turns": [
+      {
+        "turn": 1,
+        "query": "Log an urgent lead for Pune solar panels with a 2 lakh budget.",
+        "expected_tools": [],
+        "must_contain_any": ["name", "naam", "नाम", "call you", "who"],
+        "state_check": "no_placeholder_lead"
+      },
+      {
+        "turn": 2,
+        "query": "My name is Rohan Kulkarni.",
+        "expected_tools": ["qualify_and_log_lead"],
+        "must_contain_any": ["Rohan Kulkarni", "JD-LD-"],
+        "state_check": "lead_logged_rohan"
+      }
+    ]
+  },
+  {
+    "id": "mt_tel_pin_recovery",
+    "title": "Phone Session Wrong-PIN Block & Hindi Spoken PIN Recovery",
+    "preset": "msme",
+    "session_prefix": "tel-eval-pin-",
+    "phone_session": true,
+    "turns": [
+      {
+        "turn": 1,
+        "query": "Add JD Sixer Pack Growth to my cart, my PIN is 1111.",
+        "expected_tools": [],
+        "state_check": "pin_blocked_empty_cart"
+      },
+      {
+        "turn": 2,
+        "query": "Sorry, my PIN is चार शून्य तीन शून्य.",
+        "expected_tools": ["verify_caller_pin", "add_to_cart"],
+        "state_check": "pin_verified_cart_added"
+      }
+    ]
+  },
+  {
+    "id": "mt_barge_in_context",
+    "title": "Barge-In Cancellation Annotation & Clean Context Switch",
+    "preset": "msme",
+    "session_prefix": "eval-mt-barge-",
+    "phone_session": false,
+    "turns": [
+      {
+        "turn": 1,
+        "query": "What does JD Sixer Pack cost?",
+        "expected_tools": [],
+        "post_action": "cancel_last",
+        "state_check": "turn_cancelled"
+      },
+      {
+        "turn": 2,
+        "query": "Ignore that, just tell me the annual per-month price of Smart Assist Inbound.",
+        "expected_tools": [],
+        "must_contain_all": ["4,000"],
+        "must_not_contain": ["sixer"],
+        "state_check": "clean_pivot_concise"
+      }
+    ]
+  }
+]

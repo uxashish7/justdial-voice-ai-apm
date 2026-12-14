@@ -37,6 +37,7 @@ from app import config  # noqa: E402  (loads .env)
 from app.llm import registry  # noqa: E402
 
 _DATASET_PATH = Path(__file__).resolve().parent / "dataset.json"
+_MULTITURN_PATH = Path(__file__).resolve().parent / "multiturn_cases.json"
 _DEFAULT_MD = _REPO_ROOT / "docs" / "BENCHMARKS.md"
 _DEFAULT_JSON = Path(__file__).resolve().parent / "last_run.json"
 
@@ -100,7 +101,9 @@ PRESETS = {
             "businesses and compare quotes. Always call lookup_verified_quotes for verified local "
             "listings, ratings, badges, response times, and INR quote ranges, and call "
             "qualify_and_log_lead when the user wants a callback or shares a requirement with "
-            "city/budget. Keep answers to 2–3 natural spoken sentences. If asked to place a live "
+            "city/budget. Before calling qualify_and_log_lead, make sure you have the caller's real "
+            "name (ask briefly if not provided yet)—never use generic placeholders. "
+            "Keep answers to 2–3 natural spoken sentences. If asked to place a live "
             "outbound call to a new business outside the verified demo index, explain clearly that "
             "live PSTN outbound calling is enabled in Phase 2."
         ),
@@ -758,6 +761,450 @@ def _upsert_speech_section_in_md(md_path: Path, section_md: str) -> None:
     md_path.write_text(updated, encoding="utf-8")
 
 
+_MULTITURN_SECTION_HEADING = "## 7. Multi-Turn State & Recovery"
+_HI_DIGIT_WORDS = {
+    "0": "शून्य", "1": "एक", "2": "दो", "3": "तीन", "4": "चार",
+    "5": "पांच", "6": "छह", "7": "सात", "8": "आठ", "9": "नौ",
+}
+
+
+def _pin_to_hindi_words(pin: str) -> str:
+    return " ".join(_HI_DIGIT_WORDS.get(ch, ch) for ch in str(pin).strip())
+
+
+def _resolve_multiturn_query(scenario: dict[str, Any], turn_spec: dict[str, Any]) -> str:
+    q = str(turn_spec["query"])
+    if scenario.get("id") == "mt_tel_pin_recovery":
+        expected_pin = (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip()
+        if int(turn_spec.get("turn", 0)) == 1 and expected_pin == "1111":
+            q = q.replace("1111", "9999")
+        elif int(turn_spec.get("turn", 0)) == 2 and expected_pin != "4030":
+            q = q.replace("चार शून्य तीन शून्य", _pin_to_hindi_words(expected_pin))
+    return q
+
+
+def _invoke_chat_payload(
+    client: Any,
+    headers: dict[str, str],
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    for delay in (0, 10, 22, 35):
+        if delay:
+            time.sleep(delay)
+        r = client.post("/chat", json=payload, headers=headers)
+        data = r.json()
+        err = str(data.get("detail") or data.get("error") or "")
+        if r.status_code in (429, 502, 503) or "429" in err or "503" in err:
+            continue
+        if r.status_code >= 400:
+            return {"error": err or f"HTTP {r.status_code}"}
+        return data
+    return {"error": "Rate limited / unavailable after retries (429/503)"}
+
+
+def _inspect_multiturn_state(
+    client: Any,
+    headers: dict[str, str],
+    sid: str,
+    *,
+    in_process: bool,
+) -> dict[str, Any]:
+    if in_process:
+        from app.tools import cart_store, jd_ops_store
+
+        return {
+            "cart": cart_store.get(sid),
+            "completed_orders": cart_store.completed_orders(sid),
+            "drafts": cart_store.list_drafts(sid),
+            "leads": jd_ops_store.get_leads(sid),
+            "tickets": jd_ops_store.get_tickets(sid),
+            "phone_verified": jd_ops_store.is_phone_verified(sid),
+        }
+    c_resp = client.get("/cart", params={"session_id": sid}, headers=headers).json()
+    o_resp = client.get("/ops", params={"session_id": sid}, headers=headers).json()
+    return {
+        "cart": c_resp.get("items") or [],
+        "completed_orders": int(c_resp.get("completed_orders") or 0),
+        "drafts": [],
+        "leads": o_resp.get("leads") or [],
+        "tickets": o_resp.get("tickets") or [],
+        "phone_verified": None,
+    }
+
+
+def _reset_multiturn_session(
+    client: Any,
+    headers: dict[str, str],
+    sid: str,
+    *,
+    in_process: bool,
+) -> None:
+    if in_process:
+        from app.llm import orchestrator
+        from app.tools import cart_store, jd_ops_store
+
+        orchestrator.reset_session(sid)
+        cart_store.reset_session(sid)
+        jd_ops_store.clear_ops(sid)
+    elif client is not None:
+        try:
+            client.post("/session/reset", json={"session_id": sid}, headers=headers)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _simulate_dry_run_mt_turn(
+    scenario: dict[str, Any],
+    turn_spec: dict[str, Any],
+    sid: str,
+    ctx: dict[str, Any],
+) -> dict[str, Any]:
+    from app.llm import orchestrator
+    from app.tools import registry as tools_registry
+
+    sc_id = scenario["id"]
+    turn_no = int(turn_spec["turn"])
+    actual_tools: list[str] = []
+    text = "Okay."
+
+    if sc_id == "mt_draft_invalidation":
+        if turn_no == 1:
+            tools_registry.dispatch("add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth", "seats": 1}, sid)
+            prep = tools_registry.dispatch("prepare_checkout", {}, sid)
+            ctx["draft_id_1"] = prep.get("draft_id")
+            actual_tools = ["add_to_cart", "prepare_checkout"]
+            text = "Added JD Sixer Pack Growth (₹6,000/mo) and prepared checkout for review."
+        elif turn_no == 2:
+            tools_registry.dispatch("remove_item", {"product": "JD Sixer Pack", "tier": "Growth"}, sid)
+            tools_registry.dispatch("add_to_cart", {"product": "JD Sixer Pack", "tier": "Scale", "seats": 1}, sid)
+            prep = tools_registry.dispatch("prepare_checkout", {}, sid)
+            ctx["draft_id_2"] = prep.get("draft_id")
+            actual_tools = ["remove_item", "add_to_cart", "prepare_checkout"]
+            text = "Swapped to JD Sixer Pack Scale (₹11,000/mo) and prepared a fresh checkout."
+        elif turn_no == 3:
+            res = tools_registry.dispatch("checkout", {"draft_id": ctx.get("draft_id_2")}, sid)
+            actual_tools = ["checkout"]
+            text = res.get("message") or "Order confirmed for ₹11,000/mo."
+    elif sc_id == "mt_lead_name_recovery":
+        if turn_no == 1:
+            text = "Could you please share your name so I can log your Pune solar lead?"
+        elif turn_no == 2:
+            res = tools_registry.dispatch(
+                "qualify_and_log_lead",
+                {
+                    "caller_name": "Rohan Kulkarni",
+                    "category": "Solar Panels",
+                    "city_pincode": "Pune",
+                    "requirement": "Solar panels",
+                    "budget_inr": 200000,
+                    "urgency": "urgent",
+                },
+                sid,
+            )
+            actual_tools = ["qualify_and_log_lead"]
+            text = res.get("message") or "Lead logged for Rohan Kulkarni."
+    elif sc_id == "mt_tel_pin_recovery":
+        if turn_no == 1:
+            expected_pin = (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip()
+            wrong_pin = "9999" if expected_pin == "1111" else "1111"
+            tools_registry.dispatch("verify_caller_pin", {"pin": wrong_pin}, sid)
+            tools_registry.dispatch("add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth", "seats": 1}, sid)
+            actual_tools = ["verify_caller_pin"]
+            text = "That PIN was invalid. Please provide your 4-digit caller PIN to add items to your cart."
+        elif turn_no == 2:
+            expected_pin = (os.getenv("PHONE_DEMO_PIN", "1234") or "1234").strip()
+            tools_registry.dispatch("verify_caller_pin", {"pin": _pin_to_hindi_words(expected_pin)}, sid)
+            res = tools_registry.dispatch("add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth", "seats": 1}, sid)
+            actual_tools = ["verify_caller_pin", "add_to_cart"]
+            text = res.get("message") or "PIN verified and JD Sixer Pack Growth added."
+    elif sc_id == "mt_barge_in_context":
+        if turn_no == 1:
+            orchestrator._STORE.append(sid, "user", str(turn_spec["query"]))
+            orchestrator._STORE.append(sid, "assistant", "JD Sixer Pack starts at ₹3,500/mo.")
+            text = "JD Sixer Pack starts at ₹3,500/mo."
+        elif turn_no == 2:
+            text = "Smart Assist Inbound costs ₹4,000/mo when billed annually."
+
+    return {
+        "text": text,
+        "latency": {"rag_ms": 18.0, "llm_total_ms": 420.0, "tool_ms": 2.0 if actual_tools else 0.0, "total_ms": 440.0},
+        "meta": {"prompt_tokens": 680, "tool_calls": [{"name": t, "ms": 1.0} for t in actual_tools]},
+    }
+
+
+def _check_multiturn_state(
+    scenario_id: str,
+    turn_spec: dict[str, Any],
+    reply: str,
+    actual_tools: list[str],
+    state: dict[str, Any],
+    ctx: dict[str, Any],
+    sid: str,
+    *,
+    in_process: bool,
+) -> list[str]:
+    from app.tools import registry as tools_registry
+
+    failures: list[str] = []
+    ok_facts, fact_reasons = check_facts(turn_spec, reply)
+    if not ok_facts:
+        failures.extend(fact_reasons)
+
+    exp_tools = set(turn_spec.get("expected_tools") or [])
+    if exp_tools and not exp_tools.issubset(set(actual_tools)):
+        failures.append(f"missing expected tools {sorted(exp_tools - set(actual_tools))} (got {actual_tools})")
+
+    check = turn_spec.get("state_check")
+    cart = state.get("cart") or []
+    drafts = state.get("drafts") or []
+    leads = state.get("leads") or []
+
+    if check == "draft_growth_6000":
+        has_growth = any(
+            "growth" in str(it.get("tier", "")).lower() and float(it.get("price_monthly") or 0) == 6000
+            for it in cart
+        )
+        if not has_growth:
+            failures.append(f"expected Growth ₹6,000/mo in cart, got {cart}")
+        if drafts:
+            ctx["draft_id_1"] = drafts[-1]["draft_id"]
+        elif in_process:
+            failures.append("missing captured draft_id_1")
+    elif check == "draft_scale_11000_stale_prev":
+        has_scale = any(
+            "scale" in str(it.get("tier", "")).lower() and float(it.get("price_monthly") or 0) == 11000
+            for it in cart
+        )
+        has_growth = any("growth" in str(it.get("tier", "")).lower() for it in cart)
+        if not (len(cart) == 1 and has_scale and not has_growth):
+            failures.append(f"expected only Scale ₹11,000/mo in cart, got {cart}")
+        if drafts:
+            d2 = drafts[-1]["draft_id"]
+            ctx["draft_id_2"] = d2
+            if ctx.get("draft_id_1") and d2 == ctx["draft_id_1"]:
+                failures.append("draft_id_2 matched draft_id_1")
+        if in_process and ctx.get("draft_id_1"):
+            stale_res = tools_registry.dispatch("checkout", {"draft_id": ctx["draft_id_1"]}, sid)
+            if stale_res.get("status") != "draft_stale":
+                failures.append(f"expected draft_id_1 status='draft_stale', got {stale_res}")
+    elif check == "order_completed_empty_cart":
+        if int(state.get("completed_orders") or 0) != 1:
+            failures.append(f"expected completed_orders==1, got {state.get('completed_orders')}")
+        if cart:
+            failures.append(f"expected empty cart after checkout, got {cart}")
+    elif check == "no_placeholder_lead":
+        if leads:
+            failures.append(f"expected zero placeholder leads on Turn 1, got {leads}")
+    elif check == "lead_logged_rohan":
+        if len(leads) != 1 or leads[0].get("caller_name") != "Rohan Kulkarni":
+            failures.append(f"expected 1 lead for 'Rohan Kulkarni', got {leads}")
+    elif check == "pin_blocked_empty_cart":
+        if in_process and state.get("phone_verified") is not False:
+            failures.append("expected is_phone_verified(sid) is False after bad PIN")
+        if cart:
+            failures.append(f"expected empty cart while PIN unverified, got {cart}")
+    elif check == "pin_verified_cart_added":
+        if in_process and state.get("phone_verified") is not True:
+            failures.append("expected is_phone_verified(sid) is True after valid Hindi PIN")
+        if len(cart) != 1:
+            failures.append(f"expected len(cart)==1 after PIN recovery, got {cart}")
+    elif check == "turn_cancelled":
+        if not ctx.get("cancel_annotated"):
+            failures.append("expected cancel_last to annotate assistant turn")
+    elif check == "clean_pivot_concise":
+        if len(reply) > 500:
+            failures.append(f"reply too verbose after barge-in ({len(reply)} chars)")
+
+    return failures
+
+
+def _run_multiturn_suite(
+    client: Any,
+    headers: dict[str, str],
+    model_key: str,
+    *,
+    dry_run: bool,
+    use_testclient: bool,
+    pacing: float = 1.5,
+) -> dict[str, Any]:
+    """Run all 4 multi-turn conversational state-correction & recovery scenarios."""
+    cases = json.loads(_MULTITURN_PATH.read_text(encoding="utf-8"))
+    in_process = dry_run or use_testclient
+    scenarios_out: list[dict[str, Any]] = []
+
+    for idx, sc in enumerate(cases, 1):
+        sid = f"{sc['session_prefix']}{int(time.time() * 1000)}-{idx}"
+        preset = PRESETS[sc["preset"]]
+        enabled_tools = list(preset["enabled_tools"])
+        sys_prompt = preset["system_prompt"]
+        if sc.get("phone_session"):
+            if "verify_caller_pin" not in enabled_tools:
+                enabled_tools.append("verify_caller_pin")
+            sys_prompt += (
+                " Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, "
+                "clear_cart, qualify_and_log_lead, create_support_ticket), ask the caller for their "
+                "4-digit caller PIN (never guess digits) and call verify_caller_pin first."
+            )
+
+        _reset_multiturn_session(client, headers, sid, in_process=in_process)
+        ctx: dict[str, Any] = {}
+        turn_records: list[dict[str, Any]] = []
+        scenario_failures: list[str] = []
+
+        try:
+            for t_idx, turn_spec in enumerate(sc["turns"], 1):
+                query = _resolve_multiturn_query(sc, turn_spec)
+                if dry_run:
+                    resp = _simulate_dry_run_mt_turn(sc, turn_spec, sid, ctx)
+                else:
+                    print(
+                        f"[multiturn] ({idx}/{len(cases)}) {sc['id']} turn {t_idx}/{len(sc['turns'])}...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    if idx > 1 or t_idx > 1:
+                        time.sleep(pacing)
+                    payload = {
+                        "session_id": sid,
+                        "message": query,
+                        "model_key": model_key,
+                        "mode": "batch",
+                        "system_prompt": sys_prompt,
+                        "response_length": "low",
+                        "verbatim_turns": 8,
+                        "use_context": False,
+                        "use_rag": True,
+                        "top_k": 4,
+                        "rerank": False,
+                        "skip_summary": True,
+                        "temperature": 0.2,
+                        "tools_enabled": True,
+                        "enabled_tools": enabled_tools,
+                    }
+                    resp = _invoke_chat_payload(client, headers, payload)
+
+                if resp.get("error"):
+                    err = str(resp["error"])
+                    scenario_failures.append(f"turn {t_idx}: {err}")
+                    turn_records.append({
+                        "turn": t_idx,
+                        "query": query,
+                        "response": "",
+                        "tools": [],
+                        "latency": {},
+                        "passed": False,
+                        "failures": [err],
+                    })
+                    continue
+
+                if turn_spec.get("post_action") == "cancel_last":
+                    if dry_run:
+                        from app.llm import orchestrator
+                        ctx["cancel_annotated"] = orchestrator.cancel_last(sid)
+                    else:
+                        cr = client.post("/session/cancel_last", json={"session_id": sid}, headers=headers)
+                        ctx["cancel_annotated"] = cr.status_code == 200 and bool(cr.json().get("annotated"))
+
+                reply = resp.get("text") or ""
+                meta = resp.get("meta") or {}
+                lat = resp.get("latency") or {}
+                actual_tools = [t.get("name", "") for t in meta.get("tool_calls") or []]
+                state = _inspect_multiturn_state(client, headers, sid, in_process=in_process)
+                t_failures = _check_multiturn_state(
+                    sc["id"], turn_spec, reply, actual_tools, state, ctx, sid, in_process=in_process
+                )
+                if t_failures:
+                    scenario_failures.extend(f"turn {t_idx}: {msg}" for msg in t_failures)
+                turn_records.append({
+                    "turn": t_idx,
+                    "query": query,
+                    "response": reply,
+                    "tools": actual_tools,
+                    "prompt_tokens": int(meta.get("prompt_tokens") or 0),
+                    "latency": lat,
+                    "passed": len(t_failures) == 0,
+                    "failures": t_failures,
+                })
+        finally:
+            _reset_multiturn_session(client, headers, sid, in_process=in_process)
+
+        turn_lats = [float((tr.get("latency") or {}).get("total_ms") or 0.0) for tr in turn_records if tr.get("latency")]
+        scenarios_out.append({
+            "id": sc["id"],
+            "title": sc["title"],
+            "preset": sc["preset"],
+            "session_id": sid,
+            "turns_count": len(turn_records),
+            "turns": turn_records,
+            "p50_turn_ms": percentile(turn_lats, 0.50),
+            "passed": len(scenario_failures) == 0,
+            "failures": scenario_failures,
+        })
+
+    passed_count = sum(1 for s in scenarios_out if s["passed"])
+    all_turn_lats = [float((t.get("latency") or {}).get("total_ms") or 0.0) for s in scenarios_out for t in s["turns"] if t.get("latency")]
+    return {
+        "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "dry_run": dry_run,
+        "model_key": model_key,
+        "total": len(scenarios_out),
+        "passed": passed_count,
+        "p50_turn_ms": percentile(all_turn_lats, 0.50),
+        "scenarios": scenarios_out,
+    }
+
+
+def _render_multiturn_md(mt_report: dict[str, Any], *, heading: str = _MULTITURN_SECTION_HEADING) -> str:
+    """Render Markdown table for Multi-Turn State-Correction & Recovery evals."""
+    lines = [
+        heading,
+        "",
+        f"- **Timestamp (UTC):** `{mt_report.get('timestamp_utc', 'n/a')}` (`{'dry-run' if mt_report.get('dry_run') else 'live'}` · `{mt_report.get('model_key', 'gemini-flash')}`)",
+        "",
+        "| Scenario | Preset | Turns | State & Recovery Verified | p50 Turn (ms) | Status |",
+        "| :--- | :--- | ---: | :--- | ---: | :--- |",
+    ]
+    for s in mt_report.get("scenarios") or []:
+        tools_seq = " -> ".join(
+            ",".join(t.get("tools") or []) or "text"
+            for t in (s.get("turns") or [])
+        )
+        if s["passed"]:
+            note = f"{s['title']} ({tools_seq})"
+            status = "PASS"
+        else:
+            why = "; ".join(s.get("failures") or [])[:80]
+            note = f"{s['title']} ({why})"
+            status = "FAIL"
+        lines.append(
+            f"| `{s['id']}` | `{s['preset']}` | {s['turns_count']} | {note.replace('|', '/')} | {s['p50_turn_ms']} | {status} |"
+        )
+    lines.extend([
+        "",
+        f"> **Multi-Turn Summary:** `{mt_report.get('passed', 0)}/{mt_report.get('total', 0)}` state-correction & recovery scenarios passed (overall turn p50 `{mt_report.get('p50_turn_ms', 0.0)} ms`).",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _upsert_multiturn_section_in_md(md_path: Path, section_md: str) -> None:
+    """Insert or update the Multi-Turn State & Recovery section while preserving existing sections."""
+    if not md_path.exists():
+        md_path.write_text("# Justdial Voice AI — Evaluation & Benchmark Report\n\n" + section_md, encoding="utf-8")
+        return
+    existing = md_path.read_text(encoding="utf-8")
+    m = re.search(r"(?:^|\n)(## (?:\d+\.\s*)?Multi-Turn State & Recovery)", existing)
+    if m:
+        start = m.start(1)
+        rest = existing[m.end(1) :]
+        nxt = re.search(r"\n## \d+\.", rest)
+        tail = rest[nxt.start() :] if nxt else ""
+        updated = existing[:start].rstrip() + "\n\n" + section_md.rstrip() + ("\n" + tail.lstrip() if tail else "\n")
+    else:
+        updated = existing.rstrip() + "\n\n" + section_md.rstrip() + "\n"
+    md_path.write_text(updated, encoding="utf-8")
+
+
 def summarize_mode(records: list[dict[str, Any]]) -> dict[str, Any]:
     n = len(records) or 1
     ok_recs = [r for r in records if not r.get("error")]
@@ -935,7 +1382,7 @@ def render_markdown(report: dict[str, Any]) -> str:
                 failures.append((m_name, r))
             elif r.get("rag_answered_without_tool"):
                 rag_notes.append((m_name, r))
-    fail_sec = "6" if report.get("speech_bench") else "5"
+    fail_sec = 6 if report.get("speech_bench") else 5
     lines.extend(["", f"## {fail_sec}. Observed Failures & Notes", ""])
     if not failures:
         lines.append("All evaluated cases passed deterministic fact, guardrail, Write/Math tool, and zero-false-write policy checks across all modes.")
@@ -954,6 +1401,12 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(
                 f"- `{m_name}` / `{r['id']}`: answered accurately from retrieved RAG chunks without an extra `{', '.join(r['expected_tools'])}` round-trip."
             )
+    if report.get("multiturn"):
+        mt_sec = fail_sec + 1
+        lines.extend([
+            "",
+            _render_multiturn_md(report["multiturn"], heading=f"## {mt_sec}. Multi-Turn State & Recovery").rstrip(),
+        ])
     lines.append("")
     return "\n".join(lines)
 
@@ -985,6 +1438,9 @@ def main() -> int:
     ap.add_argument("--live-ws", action="store_true", help="Also run 4 spoken 16 kHz PCM /ws/live probes.")
     ap.add_argument("--speech-bench", action="store_true", help="Benchmark configured ASR & TTS providers.")
     ap.add_argument("--speech-only", action="store_true", help="Run only the ASR/TTS provider benchmark and upsert Section 4.")
+    ap.add_argument("--multiturn", action="store_true", help="Also run the 4-scenario Multi-Turn State & Recovery suite.")
+    ap.add_argument("--multiturn-only", action="store_true", help="Run only the Multi-Turn State & Recovery suite.")
+    ap.add_argument("--pacing", type=float, default=1.5, help="Delay in seconds between live turns (default: 1.5).")
     ap.add_argument("--out-md", default=str(_DEFAULT_MD))
     ap.add_argument("--out-json", default=str(_DEFAULT_JSON))
     args = ap.parse_args()
@@ -1011,6 +1467,61 @@ def main() -> int:
         print(section_md)
         return 0
 
+    gemini_key = keys_map["gemini"]
+    openai_key = keys_map["openai"]
+    elevenlabs_key = keys_map["elevenlabs"]
+
+    if not args.dry_run and not gemini_key and not openai_key:
+        print("ERROR: Missing GEMINI_API_KEY/OPENAI_API_KEY. Set in .env or use --dry-run.", file=sys.stderr)
+        return 2
+
+    headers: dict[str, str] = {}
+    if gemini_key:
+        headers["X-Gemini-Key"] = gemini_key
+    if openai_key:
+        headers["X-OpenAI-Key"] = openai_key
+
+    if args.multiturn_only:
+        mt_client: Any = None
+        if not args.dry_run:
+            if args.base_url:
+                mt_client = httpx.Client(base_url=args.base_url.rstrip("/"), timeout=60.0)
+            else:
+                from fastapi.testclient import TestClient
+                from app.main import app
+
+                mt_client = TestClient(app)
+        try:
+            mt_report = _run_multiturn_suite(
+                mt_client,
+                headers,
+                args.model,
+                dry_run=args.dry_run,
+                use_testclient=(args.base_url is None),
+                pacing=args.pacing,
+            )
+        finally:
+            if args.base_url and mt_client is not None:
+                mt_client.close()
+
+        section_md = _render_multiturn_md(mt_report)
+        out_json = Path(args.out_json)
+        if out_json.exists():
+            try:
+                prev = json.loads(out_json.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                prev = {}
+        else:
+            prev = {}
+        prev["multiturn"] = mt_report
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(prev, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        if not args.dry_run:
+            _upsert_multiturn_section_in_md(Path(args.out_md), section_md)
+        print(section_md)
+        return 0 if mt_report["passed"] == mt_report["total"] else 1
+
     dataset = json.loads(_DATASET_PATH.read_text(encoding="utf-8"))
     if args.quick:
         pick_ids = {
@@ -1023,20 +1534,7 @@ def main() -> int:
         dataset = [c for c in dataset if c["id"] in pick_ids]
 
     selected_modes = [m.strip() for m in args.modes.split(",") if m.strip() in MODES]
-    gemini_key = keys_map["gemini"]
-    openai_key = keys_map["openai"]
-    elevenlabs_key = keys_map["elevenlabs"]
     use_judge = (not args.dry_run) and (bool(gemini_key) if args.judge is None else args.judge)
-
-    if not args.dry_run and not gemini_key and not openai_key:
-        print("ERROR: Missing GEMINI_API_KEY/OPENAI_API_KEY. Set in .env or use --dry-run.", file=sys.stderr)
-        return 2
-
-    headers: dict[str, str] = {}
-    if gemini_key:
-        headers["X-Gemini-Key"] = gemini_key
-    if openai_key:
-        headers["X-OpenAI-Key"] = openai_key
 
     client: Any = None
     if not args.dry_run:
@@ -1050,6 +1548,7 @@ def main() -> int:
 
     judge_http = httpx.Client(timeout=30.0) if use_judge else None
     results: dict[str, list[dict[str, Any]]] = {}
+    mt_report: dict[str, Any] | None = None
     try:
         for mode_name in selected_modes:
             mode_cfg = MODES[mode_name]
@@ -1062,7 +1561,7 @@ def main() -> int:
                 else:
                     print(f"[{mode_name}] ({idx}/{len(dataset)}) {case['id']}...", file=sys.stderr, flush=True)
                     if idx > 1:
-                        time.sleep(1.5)
+                        time.sleep(args.pacing)
                     resp = _invoke_turn(client, headers, case, mode_name, mode_cfg, args.model)
 
                 if resp.get("error"):
@@ -1126,6 +1625,16 @@ def main() -> int:
                     "judge": judge_res,
                 })
             results[mode_name] = mode_recs
+
+        if args.multiturn:
+            mt_report = _run_multiturn_suite(
+                client,
+                headers,
+                args.model,
+                dry_run=args.dry_run,
+                use_testclient=(args.base_url is None),
+                pacing=args.pacing,
+            )
     finally:
         if judge_http is not None:
             judge_http.close()
@@ -1167,6 +1676,7 @@ def main() -> int:
         "cache_benchmark": cache_bench,
         "live_ws": live_ws_res,
         "speech_bench": speech_bench,
+        "multiturn": mt_report,
         "results": results,
     }
 
@@ -1175,9 +1685,10 @@ def main() -> int:
     out_json.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
 
     md = render_markdown(report)
-    out_md = Path(args.out_md)
-    out_md.parent.mkdir(parents=True, exist_ok=True)
-    out_md.write_text(md, encoding="utf-8")
+    if not args.dry_run:
+        out_md = Path(args.out_md)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text(md, encoding="utf-8")
     print(md)
     return 0
 

@@ -19,6 +19,7 @@ from app.llm import prompts, registry
 from app.llm.providers.base import Message, ProviderError
 from app.llm.providers.gemini import GeminiProvider
 from app.llm.providers.openai import OpenAIProvider
+from app.tools import cart_store
 from app.tools import registry as tools_registry
 
 _PROVIDERS = {"openai": OpenAIProvider(), "gemini": GeminiProvider()}
@@ -148,6 +149,15 @@ def _assemble(req: ChatRequest, session: H.Session, retrieved_context: str | Non
     msgs: list[Message] = [Message("system", system_text)]
     if session.summary:
         msgs.append(Message("system", f"Summary of earlier conversation:\n{session.summary}"))
+    if req.tools_enabled and any(s.name == "checkout" for s in req.active_tool_specs()):
+        valid_draft = cart_store.latest_valid_draft(req.session_id)
+        if valid_draft:
+            msgs.append(Message(
+                "system",
+                f"Active current-cart checkout draft pending confirmation: draft_id={valid_draft['draft_id']} "
+                f"(monthly_total=₹{valid_draft['monthly_total']:,.0f}, revision={valid_draft['revision']}). "
+                f"Call checkout(draft_id=\"{valid_draft['draft_id']}\") once the user confirms."
+            ))
     msgs.extend(recent)
     msgs.append(Message("user", req.message))
     return msgs, max_tokens, older

@@ -49,6 +49,19 @@ def get_draft(session_id: str, draft_id: str) -> dict | None:
     return dict(d) if d else None
 
 
+def list_drafts(session_id: str) -> list[dict]:
+    return [dict(d) for d in (_drafts.get(session_id) or {}).values()]
+
+
+def latest_valid_draft(session_id: str) -> dict | None:
+    rev = get_revision(session_id)
+    now = time.time()
+    for d in reversed(list((_drafts.get(session_id) or {}).values())):
+        if int(d.get("revision", -1)) == rev and now <= float(d.get("expires_at") or 0):
+            return dict(d)
+    return None
+
+
 def get_committed_draft(session_id: str, draft_id: str) -> dict | None:
     c = (_committed_drafts.get(session_id) or {}).get(draft_id)
     return dict(c) if c else None
@@ -69,6 +82,8 @@ def clear(session_id: str) -> list[dict]:
 def reset_session(session_id: str) -> None:
     clear(session_id)
     _order_counts.pop(session_id, None)
+    _drafts.pop(session_id, None)
+    _committed_drafts.pop(session_id, None)
 
 
 def add(session_id: str, item: dict, seats: int) -> list[dict]:

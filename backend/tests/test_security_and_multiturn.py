@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -110,6 +112,61 @@ class SecurityAndMultiTurnTests(unittest.TestCase):
             self.assertTrue((cl["turns"][0].get("trace_id") or "").startswith("tr_"))
             self.assertIn("total_cost_inr", cl["summary"])
             self.assertIn("cost_per_outcome_inr", cl["summary"])
+
+    def test_multiturn_dry_run_passes_all_4_and_leaves_benchmarks_untouched(self) -> None:
+        from evals import run_eval
+
+        benchmarks_path = BACKEND_DIR.parent / "docs" / "BENCHMARKS.md"
+        before_text = benchmarks_path.read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_json = Path(tmp) / "last_run.json"
+            with patch.object(
+                sys,
+                "argv",
+                ["run_eval", "--multiturn-only", "--dry-run", "--out-json", str(tmp_json)],
+            ):
+                rc = run_eval.main()
+            self.assertEqual(rc, 0)
+            saved = json.loads(tmp_json.read_text(encoding="utf-8"))
+            mt = saved["multiturn"]
+            self.assertEqual(mt["total"], 4)
+            self.assertEqual(mt["passed"], 4)
+            self.assertEqual(
+                [s["id"] for s in mt["scenarios"]],
+                [
+                    "mt_draft_invalidation",
+                    "mt_lead_name_recovery",
+                    "mt_tel_pin_recovery",
+                    "mt_barge_in_context",
+                ],
+            )
+            self.assertEqual(benchmarks_path.read_text(encoding="utf-8"), before_text)
+
+    def test_orchestrator_injects_only_current_revision_draft_hint(self) -> None:
+        sid = f"web-drf-{id(self)}"
+        cart_store.reset_session(sid)
+        orchestrator.reset_session(sid)
+        try:
+            registry.dispatch("add_to_cart", {"product": "JD Sixer Pack", "tier": "Growth"}, sid)
+            prep = registry.dispatch("prepare_checkout", {}, sid)
+            req = orchestrator.ChatRequest(
+                session_id=sid,
+                message="Confirm checkout",
+                use_context=False,
+                use_rag=False,
+                tools_enabled=True,
+                enabled_tools=["prepare_checkout", "checkout", "add_to_cart"],
+            )
+            msgs, _ = asyncio.run(orchestrator.assemble_messages(req))
+            self.assertTrue(any(prep["draft_id"] in m.content for m in msgs))
+
+            # Cart mutation invalidates draft_id, so no stale draft hint should be injected.
+            registry.dispatch("add_to_cart", {"product": "JD Pay"}, sid)
+            msgs2, _ = asyncio.run(orchestrator.assemble_messages(req))
+            self.assertFalse(any(prep["draft_id"] in m.content for m in msgs2))
+        finally:
+            cart_store.reset_session(sid)
+            orchestrator.reset_session(sid)
 
 
 if __name__ == "__main__":
