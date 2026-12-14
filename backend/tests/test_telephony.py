@@ -216,7 +216,8 @@ class TelephonyTests(unittest.TestCase):
     def test_empty_speech_returns_200_reprompt(self) -> None:
         client = TestClient(app)
         headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
-        with patch.object(vobiz_bridge, "run_batch", AsyncMock()) as mock_batch:
+        with patch.object(vobiz_bridge, "run_batch", AsyncMock()) as mock_batch, \
+             patch.object(vobiz_bridge.tts_service, "synthesize", side_effect=RuntimeError("no tts")):
             r = client.post("/telephony/gather", data={"CallUUID": "CA200", "Speech": "   "}, headers=headers)
         self.assertEqual(r.status_code, 200)
         mock_batch.assert_not_called()

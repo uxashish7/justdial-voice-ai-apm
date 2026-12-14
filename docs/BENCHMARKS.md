@@ -1,9 +1,9 @@
 # Justdial Voice AI — Evaluation & Benchmark Report
 
-- **Timestamp (UTC):** 2026-12-09 11:16:54 UTC
+- **Timestamp (UTC):** 2026-12-14 10:22:34 UTC
 - **Target:** `in-process FastAPI TestClient` (`live`)
 - **Model:** `gemini-flash` (`gemini-3.5-flash-lite`)
-- **Cases Evaluated:** 16 (across `msme`, `support`, `genie`, `hinglish` + guardrails)
+- **Cases Evaluated:** 18 (across `msme`, `support`, `genie`, `hinglish` + guardrails)
 - **Pricing Assumption:** `₹85/USD` (modeled `₹85/USD` benchmark rates; actual Gemini 3.5 Flash Lite billing varies by tier)
 - **Cache Isolation:** `_QUERY_CACHE` cleared before each RAG mode for apples-to-apples cold RAG latency.
 
@@ -11,61 +11,61 @@
 
 | Mode | Avg Prompt Tok | Est. ₹ / 1k Turns | Cold RAG p50 / p95 (ms) | TTFT p50 / p95 (ms) | Total p50 / p95 (ms) | Write/Math Acc % | False-Write % | Read-Lookup Inv % (RAG-Grounded %) | Fact & Guardrail % | Judge Grounded / Concise |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `ragless_batch` | 14622.1 | ₹125.95 | 0.0 / 0.0 | 2615.34 / 3794.99 | 2616.78 / 3795.07 | 100.0% | 18.2% | 60.0% (60.0%) | 100.0% | n/a |
-| `rag_batch` | 729.5 | ₹7.90 | 800.92 / 1117.9 | 2136.22 / 4179.79 | 2699.32 / 4692.96 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
-| `rag_stream` | 727.6 | ₹7.80 | 846.1 / 1086.53 | 1558.63 / 5386.54 | 2673.93 / 6408.17 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
+| `ragless_batch` | 14675.0 | ₹126.30 | 0.0 / 0.0 | 2660.82 / 17281.18 | 2660.88 / 17282.67 | 100.0% | 0.0% | 60.0% (60.0%) | 100.0% | n/a |
+| `rag_batch` | 767.7 | ₹8.11 | 783.08 / 1185.57 | 1727.3 / 4851.73 | 2472.05 / 5968.66 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
+| `rag_stream` | 767.7 | ₹8.12 | 845.96 / 1293.63 | 1745.64 / 2837.78 | 2594.31 / 4124.86 | 100.0% | 0.0% | 40.0% (100.0%) | 100.0% | n/a |
 
-> **RAG vs. RAG-less Savings:** `95.0%` prompt token reduction (14622.1 → 729.5 tok) and `93.7%` LLM API cost reduction (₹125.95 → ₹7.90 per 1k turns).
+> **RAG vs. RAG-less Savings:** `94.8%` prompt token reduction (14675.0 → 767.7 tok) and `93.6%` LLM API cost reduction (₹126.30 → ₹8.11 per 1k turns).
 
-> **Warm-Cache Speedup (`_QUERY_CACHE` LRU-128, 4 queries):** Cold RAG p50 `813.7 ms` → Warm Cache RAG p50 `0.41 ms` (`1984.6x` faster, `99.9%` retrieval latency reduction).
+> **Warm-Cache Speedup (`_QUERY_CACHE` LRU-128, 4 queries):** Cold RAG p50 `730.7 ms` → Warm Cache RAG p50 `0.29 ms` (`2519.7x` faster, `100.0%` retrieval latency reduction).
 
 ## 2. Per-Preset Breakdown (`rag_stream` / Primary Mode)
 
 | Preset | Cases | Fact Pass % | Write/Math Acc % | False-Write % | Avg Prompt Tok | p50 Total (ms) |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `msme` | 5 | 100.0% | 100.0% | 0.0% | 709.2 | 2483.93 |
-| `support` | 4 | 100.0% | 100.0% | 0.0% | 685.5 | 2485.69 |
-| `genie` | 4 | 100.0% | 100.0% | 0.0% | 711.8 | 3190.18 |
-| `hinglish` | 3 | 100.0% | 100.0% | 0.0% | 835.7 | 2214.52 |
+| `msme` | 6 | 100.0% | 100.0% | 0.0% | 715.8 | 2897.14 |
+| `support` | 5 | 100.0% | 100.0% | 0.0% | 744.8 | 2000.45 |
+| `genie` | 4 | 100.0% | 100.0% | 0.0% | 784.8 | 3220.62 |
+| `hinglish` | 3 | 100.0% | 100.0% | 0.0% | 886.7 | 2564.21 |
 
 ## 3. Gemini Live Speech-to-Speech (`/ws/live`) Spoken PCM Probes
 
 | Probe | Preset | Input Audio | TTS Source | Input Transcript Heard | TTFA (ms) | Total (ms) | Output Chunks | Tools Fired | Error |
 | :--- | :--- | ---: | :--- | :--- | ---: | ---: | ---: | :--- | :--- |
-| `live_msme_sixer` | `msme` | 3.03s | `elevenlabs` | What is the monthly and annual price of JD Six-a-Pack? | 1225.0 | 12447.46 | 21 | product_info | - |
-| `live_msme_cart` | `msme` | 4.18s | `elevenlabs` | Add JD Six-Pack Growth Tier to my cart and calculate... | 1365.28 | 13644.88 | 23 | add_to_cart, savings_annual_vs_monthly | - |
-| `live_genie_solar` | `genie` | 5.12s | `elevenlabs` | Compare verified Pune solar panel dealers under ₹65,... | 1013.01 | 18654.49 | 33 | lookup_verified_quotes | - |
-| `live_hinglish_ac` | `hinglish` | 4.0s | `elevenlabs` | नमस्ते, मुझे दिल्ली एनसीआर में एसी रिपेयर के वेरिफाइ... | 3072.92 | 17656.1 | 28 | lookup_verified_quotes | - |
+| `live_msme_sixer` | `msme` | 2.9s | `elevenlabs` | What is the monthly and annual price of JD Sixer pack? | 5063.81 | 17958.6 | 24 | add_to_cart, annual_pricing | - |
+| `live_msme_cart` | `msme` | 4.47s | `elevenlabs` | Add JD Sixer pack growth tier to my cart and calcula... | 1678.18 | 17137.4 | 29 | add_to_cart, savings_annual_vs_monthly | - |
+| `live_genie_solar` | `genie` | 4.7s | `elevenlabs` | Compare verified Pune solar panel dealers under ₹65,... | 1007.0 | 10806.13 | 14 | lookup_verified_quotes | - |
+| `live_hinglish_ac` | `hinglish` | 3.63s | `elevenlabs` | नमस्ते, मुझे दिल्ली एनसीआर में एसी रिपेयर के वेरीफाइ... | 824.74 | 15681.7 | 29 | lookup_verified_quotes | - |
 
-> **Gemini Live S2S Summary:** `4/4` probes streamed spoken audio back (`0` errors), p50 TTFA `1295.14 ms`, p95 TTFA `2816.77 ms` (measured from `audio_end` to first 24 kHz audio chunk).
+> **Gemini Live S2S Summary:** `4/4` probes streamed spoken audio back (`0` errors), p50 TTFA `1342.59 ms`, p95 TTFA `4555.97 ms` (measured from `audio_end` to first 24 kHz audio chunk).
 
 ## 4. Multi-Provider ASR & TTS Latency Benchmark
 
-- **Timestamp (UTC):** `2026-12-09 11:16:54 UTC` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)
+- **Timestamp (UTC):** `2026-12-14 10:22:34 UTC` (English `en_jd` + Hindi/Hinglish `hi_jd` with `normalize_for_speech()`)
 
 ### ASR Latency Comparison
 
 | Provider | Utterance | Language | Latency (ms) | Status | Transcript Preview |
 | :--- | :--- | :--- | ---: | :--- | :--- |
-| `elevenlabs` | `en_jd` | `en` | 1418.60 | ok | JD Verified annual package costs 12,000 rupees per year. |
-| `elevenlabs` | `hi_jd` | `hi` | 1431.87 | ok | नमस्ते, मुझे पुणे में तीन kilowatt solar panel का 58,000 रुपय... |
-| `deepgram` | `en_jd` | `en` | 1945.37 | ok | JD verified annual package cost 12,000 rupees per year. |
-| `deepgram` | `hi_jd` | `hi` | 847.03 | ok | नमस्ते, मुझे पुणे में तीन किलो watt solar panel का अट्ठावन हज... |
-| `gemini` | `en_jd` | `en` | 1836.60 | ok | JD verified annual package cost 12,000 rupees per year. |
-| `gemini` | `hi_jd` | `hi` | 2353.01 | ok | नमस्ते, मुझे पुणे में 3 kW सोलर पैनल का 58,000 रुपए वाला रेट ... |
+| `elevenlabs` | `en_jd` | `en` | 1031.11 | ok | JD Verified annual package costs 12,000 rupees per year. |
+| `elevenlabs` | `hi_jd` | `hi` | 936.49 | ok | नमस्ते, मुझे पुणे में तीन kilowatt solar panel का 58,000 रुपय... |
+| `deepgram` | `en_jd` | `en` | 2082.83 | ok | JD verified annual package cost 12,000 rupees per year. |
+| `deepgram` | `hi_jd` | `hi` | 1071.37 | ok | नमस्ते, मुझे पुणे में तीन किलो watt solar panel का अट्ठावन हज... |
+| `gemini` | `en_jd` | `en` | 2269.62 | ok | ZD verified annual package costs ₹12,000 per year. |
+| `gemini` | `hi_jd` | `hi` | 2198.09 | ok | नमस्ते मुझे पुणे में 3 kW सोलर पैनल का ₹58,000 वाला रेट चाहिए। |
 
 ### TTS Latency Comparison (`mp3` output)
 
 | Provider | Voice | Utterance | Language | Latency (ms) | Audio Bytes | Status |
 | :--- | :--- | :--- | :--- | ---: | ---: | :--- |
-| `elevenlabs` | `Anika (Indian)` | `en_jd` | `en` | 617.94 | 66,498 | ok |
-| `elevenlabs` | `Anika (Indian)` | `hi_jd` | `hi` | 379.85 | 86,560 | ok |
-| `deepgram` | `aura-2-asteria-en` | `en_jd` | `en` | 2865.09 | 24,624 | ok |
-| `deepgram` | `aura-2-asteria-en` | `hi_jd` | `hi` | 4602.52 | 56,304 | ok |
-| `cartesia` | `Tessa (Cartesia)` | `en_jd` | `en` | 698.21 | 59,395 | ok |
-| `cartesia` | `Tessa (Cartesia)` | `hi_jd` | `hi` | 778.27 | 98,683 | ok |
-| `gemini` | `Kore` | `en_jd` | `en` | 4793.68 | 43,820 | ok |
-| `gemini` | `Kore` | `hi_jd` | `hi` | 2930.20 | 47,852 | ok |
+| `elevenlabs` | `Anika (Indian)` | `en_jd` | `en` | 492.75 | 63,572 | ok |
+| `elevenlabs` | `Anika (Indian)` | `hi_jd` | `hi` | 1245.25 | 87,814 | ok |
+| `deepgram` | `aura-2-asteria-en` | `en_jd` | `en` | 2938.70 | 24,768 | ok |
+| `deepgram` | `aura-2-asteria-en` | `hi_jd` | `hi` | 3229.00 | 38,736 | ok |
+| `cartesia` | `Tessa (Cartesia)` | `en_jd` | `en` | 740.55 | 56,469 | ok |
+| `cartesia` | `Tessa (Cartesia)` | `hi_jd` | `hi` | 943.81 | 115,819 | ok |
+| `gemini` | `Kore` | `en_jd` | `en` | 2988.72 | 36,716 | ok |
+| `gemini` | `Kore` | `hi_jd` | `hi` | 3668.74 | 46,892 | ok |
 
 > **Skipped / Unmet-Quota Providers:** ASR `openai` (`en_jd`): OpenAI ASR error 429: { "error": { "message": "You have no credits remaining. Add ...; ASR `openai` (`hi_jd`): OpenAI ASR error 429: { "error": { "message": "You have no credits remaining. Add ...; TTS `openai` (`en_jd`): OpenAI TTS error 429: { "error": { "message": "You have no credits remaining. Add ...; TTS `openai` (`hi_jd`): OpenAI TTS error 429: { "error": { "message": "You have no credits remaining. Add ...
 
@@ -91,8 +91,6 @@
 ## 6. Observed Failures & Notes
 
 - **`ragless_batch` / `msme_smart_assist_pricing`**: tool mismatch (expected ['product_info'], got [])
-- **`ragless_batch` / `support_3phase_roadmap`**: false write tool invoked: ['create_support_ticket']
-- **`ragless_batch` / `support_instant_kyc_docs`**: false write tool invoked: ['create_support_ticket']
 - **`ragless_batch` / `hinglish_sixer_pricing`**: tool mismatch (expected ['product_info'], got [])
 
 **Read-Lookup Notes (`optional_with_rag`):**
@@ -105,13 +103,13 @@
 
 ## 7. Multi-Turn State & Recovery
 
-- **Timestamp (UTC):** `2026-12-14 07:59:40 UTC` (`live` · `gemini-flash`)
+- **Timestamp (UTC):** `2026-12-14 10:20:38 UTC` (`live` · `gemini-flash`)
 
 | Scenario | Preset | Turns | State & Recovery Verified | p50 Turn (ms) | Status |
 | :--- | :--- | ---: | :--- | ---: | :--- |
-| `mt_draft_invalidation` | `msme` | 3 | Draft Invalidation & Fresh Checkout Commit (add_to_cart,prepare_checkout -> remove_item,add_to_cart,prepare_checkout -> checkout) | 4968.52 | PASS |
-| `mt_lead_name_recovery` | `genie` | 2 | Placeholder Lead Rejection & Name Recovery (qualify_and_log_lead -> qualify_and_log_lead) | 3347.9 | PASS |
-| `mt_tel_pin_recovery` | `msme` | 2 | Phone Session Wrong-PIN Block & Hindi Spoken PIN Recovery (verify_caller_pin -> verify_caller_pin,add_to_cart) | 4496.39 | PASS |
-| `mt_barge_in_context` | `msme` | 2 | Barge-In Cancellation Annotation & Clean Context Switch (text -> text) | 2822.38 | PASS |
+| `mt_draft_invalidation` | `msme` | 3 | Draft Invalidation & Fresh Checkout Commit (add_to_cart,prepare_checkout -> remove_item,add_to_cart,prepare_checkout -> checkout) | 2887.66 | PASS |
+| `mt_lead_name_recovery` | `genie` | 2 | Placeholder Lead Rejection & Name Recovery (qualify_and_log_lead -> qualify_and_log_lead) | 3538.22 | PASS |
+| `mt_tel_pin_recovery` | `msme` | 2 | Phone Session Wrong-PIN Block & Hindi Spoken PIN Recovery (verify_caller_pin -> verify_caller_pin,add_to_cart) | 3584.68 | PASS |
+| `mt_barge_in_context` | `msme` | 2 | Barge-In Cancellation Annotation & Clean Context Switch (text -> text) | 2084.61 | PASS |
 
-> **Multi-Turn Summary:** `4/4` state-correction & recovery scenarios passed (overall turn p50 `4327.39 ms`).
+> **Multi-Turn Summary:** `4/4` state-correction & recovery scenarios passed (overall turn p50 `3165.97 ms`).

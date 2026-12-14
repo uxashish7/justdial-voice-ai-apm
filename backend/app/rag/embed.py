@@ -93,13 +93,24 @@ def _is_daily_quota(r: httpx.Response) -> bool:
 
 
 def _post_with_retry(client: httpx.Client, url: str, key: str, json_body: dict) -> httpx.Response:
+    last_exc: Exception | None = None
     for attempt in range(5):
-        r = client.post(url, params={"key": key}, json=json_body)
+        try:
+            r = client.post(url, params={"key": key}, json=json_body)
+            last_exc = None
+        except httpx.HTTPError as exc:
+            last_exc = exc
+            if attempt == 4:
+                raise
+            time.sleep(2.0 * (attempt + 1))
+            continue
         if r.status_code not in (429, 503) or attempt == 4:
             return r
         if r.status_code == 429 and _is_daily_quota(r):
             return r
         time.sleep(_retry_delay(r, 15.0 * (attempt + 1)))
+    if last_exc is not None:
+        raise last_exc
     return r
 
 

@@ -290,6 +290,15 @@ def _dry_run_turn(case: dict[str, Any], mode_cfg: dict[str, Any]) -> dict[str, A
     }
 
 
+def _is_transient_exc(exc: BaseException) -> bool:
+    if isinstance(exc, BaseExceptionGroup):
+        return any(_is_transient_exc(sub) for sub in exc.exceptions)
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    return isinstance(exc, httpx.HTTPError) or any(
+        k in msg for k in ("timeout", "connect", "httpx", "httpcore", "reset by peer", "eof")
+    )
+
+
 def _invoke_turn(
     client: Any,
     headers: dict[str, str],
@@ -320,10 +329,15 @@ def _invoke_turn(
         if delay:
             time.sleep(delay)
         if mode_cfg["mode"] == "batch":
-            r = client.post("/chat", json=payload, headers=headers)
+            try:
+                r = client.post("/chat", json=payload, headers=headers)
+            except Exception as exc:  # noqa: BLE001
+                if _is_transient_exc(exc):
+                    continue
+                return {"error": f"{type(exc).__name__}: {exc}"[:200]}
             data = r.json()
             err = str(data.get("detail") or data.get("error") or "")
-            if r.status_code in (429, 502, 503) or "429" in err or "503" in err:
+            if r.status_code in (429, 502, 503) or "429" in err or "503" in err or "request failed" in err.lower() or "timed out" in err.lower():
                 continue
             if r.status_code >= 400:
                 return {"error": err or f"HTTP {r.status_code}"}
@@ -332,20 +346,26 @@ def _invoke_turn(
         text_parts: list[str] = []
         done_ev: dict[str, Any] = {}
         stream_err = ""
-        with client.stream("POST", "/chat/stream", json=payload, headers=headers) as resp:
-            for line in resp.iter_lines():
-                if not line or not line.startswith("data: "):
-                    continue
-                ev = json.loads(line[6:])
-                if ev.get("type") == "delta":
-                    text_parts.append(ev.get("text", ""))
-                elif ev.get("type") == "error":
-                    stream_err = ev.get("error", "stream error")
-                    break
-                elif ev.get("type") == "done":
-                    done_ev = ev
+        try:
+            with client.stream("POST", "/chat/stream", json=payload, headers=headers) as resp:
+                for line in resp.iter_lines():
+                    if not line or not line.startswith("data: "):
+                        continue
+                    ev = json.loads(line[6:])
+                    if ev.get("type") == "delta":
+                        text_parts.append(ev.get("text", ""))
+                    elif ev.get("type") == "error":
+                        stream_err = ev.get("error", "stream error")
+                        break
+                    elif ev.get("type") == "done":
+                        done_ev = ev
+        except Exception as exc:  # noqa: BLE001
+            if _is_transient_exc(exc):
+                continue
+            return {"error": f"{type(exc).__name__}: {exc}"[:200]}
         if stream_err:
-            if "429" in stream_err or "503" in stream_err:
+            low_err = stream_err.lower()
+            if "429" in low_err or "503" in low_err or "request failed" in low_err or "timed out" in low_err:
                 continue
             return {"error": stream_err}
         return {
@@ -680,6 +700,14 @@ _PHONE_HOTLINE_MD = """## 5. Vobiz `+91` Phone Hotline Architecture & Telemetry
 | **`cascaded_stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Server RMS VAD (`550 ms` endpoint) -> Zero-`ffmpeg` PCM WAV (`audio.is_pcm16_wav()`) -> BYO ASR (`Deepgram nova-3` `language=multi` / `ElevenLabs`) -> FAISS RAG + `run_stream()` -> Native `24 kHz` PCM sentence TTS | Sustained RMS `clearAudio` interrupt + `verify_caller_pin` (`PHONE_DEMO_PIN`, Hindi/English spoken PIN parser) | 7-slice Chunk-1 TTFA: `ASR`, `RAG`, `LLM`, `Tools`, `TTS`, `Stream Buf` (`50 ms`), `Other/net` + `endpoint_ms` |
 | **`stream`** | Vobiz `<Stream>` WebSocket (`16 kHz` PCM in / `24 kHz` PCM out) | Native Gemini Live S2S (`models/gemini-3.8-live`) audio-to-audio + live FAISS RAG & tool dispatch | Gemini `interrupted` -> `clearAudio` + `verify_caller_pin` gate | `Gemini S2S`, `Tools`, `Stream Buf` (`50 ms`), `Other/net` |
 | **`gather`** *(fallback)* | HTTP Webhooks (`/telephony/answer` -> `/telephony/gather` -> `/telephony/poll`) | Carrier `<Gather>` STT (`en-IN` / `hi-IN` / regional) -> `run_batch()` -> MP3 `<Play>` | Carrier `<Gather>` interrupt + `verify_caller_pin` gate | `RAG`, `LLM`, `Tools`, `TTS` |
+
+### Observed Live Call A/B Telemetry (`+91` Cellular Audio)
+
+| Engine Stack | Turns · Tools | TTFA p50 (ms) | TTFA p95 (ms) | Component Timing Notes |
+| :--- | :---: | ---: | ---: | :--- |
+| **Live S2S (`Gemini 3.8 Live`)** | 10 · 3 | 1,519 | 4,483 | `1,473 ms` last turn; single bidirectional audio WebSocket |
+| **Cascaded Stream (`ElevenLabs + Gemini`)** | 6 · 2 | 5,513 | 14,700 | `ASR 588 ms`, `TTS 192 ms` (captured prior to `b041639` `skip_summary=True`) |
+| **Cascaded Stream (`Deepgram + Gemini`)** | 5 · 2 | 6,222 | 10,501 | `ASR 943 ms`, `TTS 141 ms` (captured prior to `b041639` `skip_summary=True`) |
 """
 
 
@@ -791,10 +819,15 @@ def _invoke_chat_payload(
     for delay in (0, 10, 22, 35):
         if delay:
             time.sleep(delay)
-        r = client.post("/chat", json=payload, headers=headers)
+        try:
+            r = client.post("/chat", json=payload, headers=headers)
+        except Exception as exc:  # noqa: BLE001
+            if _is_transient_exc(exc):
+                continue
+            return {"error": f"{type(exc).__name__}: {exc}"[:200]}
         data = r.json()
         err = str(data.get("detail") or data.get("error") or "")
-        if r.status_code in (429, 502, 503) or "429" in err or "503" in err:
+        if r.status_code in (429, 502, 503) or "429" in err or "503" in err or "request failed" in err.lower() or "timed out" in err.lower():
             continue
         if r.status_code >= 400:
             return {"error": err or f"HTTP {r.status_code}"}
@@ -1276,7 +1309,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- **Target:** `{meta['target']}` (`{'dry-run' if meta['dry_run'] else 'live'}`)",
         f"- **Model:** `{meta['model_key']}` (`{meta['model_id']}`)",
         f"- **Cases Evaluated:** {meta['num_cases']} (across `msme`, `support`, `genie`, `hinglish` + guardrails)",
-        f"- **Pricing Assumption:** `₹{int(INR_PER_USD)}/USD` (`$0.10/1M` input, `$0.40/1M` output)",
+        f"- **Pricing Assumption:** `₹{int(INR_PER_USD)}/USD` (modeled `₹{int(INR_PER_USD)}/USD` benchmark rates; actual Gemini 3.5 Flash Lite billing varies by tier)",
         f"- **Cache Isolation:** `_QUERY_CACHE` cleared before each RAG mode for apples-to-apples cold RAG latency.",
         "",
         "## 1. Mode Summary Comparison",

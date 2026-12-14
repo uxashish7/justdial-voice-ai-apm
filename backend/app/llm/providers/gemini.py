@@ -70,19 +70,22 @@ class GeminiProvider:
             raise ProviderError("Missing Gemini API key. Add it in the playground settings.")
         url = f"{_BASE}/{model_id}:streamGenerateContent?alt=sse&key={api_key}"
         client = _HTTP.get()
-        async with client.stream("POST", url, json=_payload(model_id, messages, max_tokens, temperature)) as r:
-            if r.status_code != 200:
-                body = (await r.aread()).decode("utf-8", "replace")
-                raise ProviderError(f"Gemini stream error {r.status_code}: {body[:300]}")
-            async for line in r.aiter_lines():
-                if not line.startswith("data: "):
-                    continue
-                try:
-                    piece = _extract_text(json.loads(line[6:]))
-                except json.JSONDecodeError:
-                    continue
-                if piece:
-                    yield piece
+        try:
+            async with client.stream("POST", url, json=_payload(model_id, messages, max_tokens, temperature)) as r:
+                if r.status_code != 200:
+                    body = (await r.aread()).decode("utf-8", "replace")
+                    raise ProviderError(f"Gemini stream error {r.status_code}: {body[:300]}")
+                async for line in r.aiter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    try:
+                        piece = _extract_text(json.loads(line[6:]))
+                    except json.JSONDecodeError:
+                        continue
+                    if piece:
+                        yield piece
+        except httpx.HTTPError as e:
+            raise ProviderError(f"Gemini stream request failed: {e}") from e
 
 
     async def chat_with_tools(
@@ -102,7 +105,10 @@ class GeminiProvider:
         for _ in range(max_iters):
             res.iters += 1
             t0 = time.perf_counter()
-            r = await client.post(url, json={**base, "contents": contents})
+            try:
+                r = await client.post(url, json={**base, "contents": contents})
+            except httpx.HTTPError as e:
+                raise ProviderError(f"Gemini request failed: {e}") from e
             res.llm_ms += (time.perf_counter() - t0) * 1000.0
             if r.status_code != 200:
                 raise ProviderError(f"Gemini error {r.status_code}: {_err(r)}")

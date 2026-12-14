@@ -33,9 +33,10 @@ An end-to-end, configurable **Voice AI agent & PM experimentation workbench** bu
 
 ## Evaluation, Benchmarks & Tests
 
-- **Benchmark Report:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 18-case RAG vs. RAG-less + adversarial eval (`evals/run_eval.py`), `_QUERY_CACHE` speedup, Gemini Live `/ws/live` spoken PCM probes, and multi-provider ASR/TTS comparisons.
+- **Benchmark Report:** [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — 18-case RAG vs. RAG-less + adversarial eval (`evals/run_eval.py`), `backend/evals/multiturn_cases.json` (`4` multi-turn state-recovery scenarios), `_QUERY_CACHE` speedup, Gemini Live `/ws/live` spoken PCM probes, and multi-provider ASR/TTS comparisons.
 - **28-Case Product & Service Matrix:** `backend/evals/matrix_cases.json` (served at `GET /evals/matrix` and runnable via `backend/evals/run_matrix.py`) benchmarking all `18` catalog SKUs across `5` families plus `10` operational services on unit economics (`% of MRR`), tool accuracy, and RAG grounding.
-- **Unit Test Suite:** `45` unit tests across `7` files in `backend/tests/` (`test_matrix.py`, `test_providers.py`, `test_security_and_multiturn.py`, `test_speech_normalization.py`, `test_telephony.py`, `test_tool_contracts.py`, `test_vobiz.py`).
+- **Unified Test Runner:** `scripts/run_all_tests.sh` supporting default offline checks (`₹0`), `--live` (offline + live multi-turn evals), and `--live-full` (offline + full 18-case/Live WS/Speech/Multi-Turn benchmark).
+- **Unit Test Suite:** `47` unit tests across `7` test files in `backend/tests/` (`test_matrix.py`, `test_providers.py`, `test_security_and_multiturn.py`, `test_speech_normalization.py`, `test_telephony.py`, `test_tool_contracts.py`, `test_vobiz.py`).
 
 ## Justdial Knowledge & Catalog Highlights
 
