@@ -242,6 +242,7 @@ def checkout_item(session_id: str, product: str, tier: str | None = None) -> dic
     if idx is None:
         return {"status": "not_found", "error": f"{product} is not in the cart."}
     removed, _ = cart.remove_at(session_id, idx)
+    cart.record_single_checkout(session_id)
     total = removed["price_monthly"] * removed["seats"]
     order_id = _order_id(session_id, 1)
     return {"status": "ok", "order_id": order_id, "item": _line(removed), "monthly_total": total,

@@ -340,6 +340,41 @@ function formatInr(v) {
   return "₹" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 }
 
+function formatOutcomeInr(v) {
+  if (v == null) return "Pending outcome";
+  return "₹" + (v >= 10 ? v.toFixed(2) : v.toFixed(3));
+}
+
+function maskPhone(p) {
+  const s = String(p || "").trim();
+  if (!s) return s;
+  if (s.length <= 6) return "***";
+  if (s.startsWith("+") && s.length >= 10) {
+    return `${s.slice(0, 5)}${"*".repeat(s.length - 8)}${s.slice(-3)}`;
+  }
+  return `${s.slice(0, 2)}${"*".repeat(Math.max(3, s.length - 5))}${s.slice(-3)}`;
+}
+
+function redactTracePii(node) {
+  const PHONE_KEYS = new Set(["to", "to_number", "from", "from_number", "caller", "caller_number", "phone", "phone_number"]);
+  if (Array.isArray(node)) return node.map(redactTracePii);
+  if (node && typeof node === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(node)) {
+      if (PHONE_KEYS.has(k.toLowerCase()) && typeof v === "string") {
+        out[k] = maskPhone(v);
+      } else {
+        out[k] = redactTracePii(v);
+      }
+    }
+    return out;
+  }
+  if (typeof node === "string") {
+    return node.replace(/\+\d{8,15}\b|(?<!\d)[6-9]\d{9}\b/g, (m) => maskPhone(m));
+  }
+  return node;
+}
+
 function renderEconomics(summary, turns, cfg) {
   const box = $("econCard");
   if (!turns.length && !summary?.dial_ms) {
@@ -384,13 +419,23 @@ function renderEconomics(summary, turns, cfg) {
       costRow += `<div class="econ-row"><span>vs. RAG-less (~14.6k)</span><b class="econ-save">-${tokSave}% tok · -${rsSave}% ₹</b></div>`;
     }
   }
+  const llmTotal = Number(summary?.llm_cost_inr || 0);
+  const telTotal = Number(summary?.telecom_cost_inr || 0);
+  const grandTotal = Number(summary?.total_cost_inr ?? (llmTotal + telTotal));
+  const outcomes = Number(summary?.completed_outcomes || 0);
+  const perOutcome = summary?.cost_per_outcome_inr;
+  const outcomeRow =
+    `<div class="econ-row"><span>Call Total (LLM + Tel)</span><b>${formatOutcomeInr(grandTotal)}</b></div>` +
+    `<div class="econ-row"><span>Completed Outcomes</span><b>${outcomes}</b></div>` +
+    `<div class="econ-row"><span>₹ / Completed Outcome</span><b class="${outcomes > 0 ? "econ-save" : ""}">${formatOutcomeInr(perOutcome)}</b></div>`;
   box.innerHTML =
     `<div class="econ-row"><span>Turns · Tools Fired</span><b>${summary?.turn_count || turns.length} · ${summary?.total_tools || 0}</b></div>` +
     `<div class="econ-row"><span>Vobiz Dial Setup</span><b>${dialStr}</b></div>` +
     `<div class="econ-row"><span>TTFA p50 / p95</span><b>${p50} / ${p95}</b></div>` +
     stackHtml +
     costRow +
-    `<div class="econ-note">Est. LLM API cost @ ₹85/USD · Carrier telecom billed by Vobiz</div>`;
+    outcomeRow +
+    `<div class="econ-note">Est. LLM @ ₹85/USD + Vobiz ₹0.45/min</div>`;
 }
 
 function renderCartAndOps(d) {
@@ -592,7 +637,8 @@ async function resetInboundProfile() {
 
 function downloadTrace() {
   if (!state.lastTrace) return;
-  const blob = new Blob([JSON.stringify(state.lastTrace, null, 2)], { type: "application/json" });
+  const sanitized = redactTracePii(state.lastTrace);
+  const blob = new Blob([JSON.stringify(sanitized, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;

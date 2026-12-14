@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from typing import Any, Callable
 
 import numpy as np
@@ -231,6 +232,7 @@ class CascadedStreamSession:
 
     async def _run_turn(self, pcm_16k: bytes, vad_wait_ms: float = 0.0, turn_gen: int | None = None) -> None:
         my_gen = self._turn_gen if turn_gen is None else turn_gen
+        turn_trace_id = f"tr_{uuid.uuid4().hex[:8]}"
         t0 = time.perf_counter()
         asr_prov, asr_key = self._pick_asr()
         tts_prov, tts_key = self._pick_tts()
@@ -314,6 +316,7 @@ class CascadedStreamSession:
             top_k=top_k,
             rerank=False,
             skip_summary=True,
+            trace_id=turn_trace_id,
         )
 
         # 3. Stream LLM deltas -> split sentences -> stream 24 kHz PCM TTS concurrently
@@ -448,6 +451,7 @@ class CascadedStreamSession:
 
         self.append_log(self.canon_sid, {
             "ts": round(time.time(), 1),
+            "trace_id": turn_trace_id,
             "engine": "cascaded_stream",
             "speech": user_text,
             "reply": reply_text or (f"(error: {err_msg})" if err_msg else ""),

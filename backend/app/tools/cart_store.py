@@ -13,6 +13,15 @@ _carts: dict[str, list[dict]] = {}
 _revisions: dict[str, int] = {}
 _drafts: dict[str, dict[str, dict]] = {}
 _committed_drafts: dict[str, dict[str, dict]] = {}
+_order_counts: dict[str, int] = {}
+
+
+def completed_orders(session_id: str) -> int:
+    return int(_order_counts.get(session_id, 0))
+
+
+def record_single_checkout(session_id: str) -> None:
+    _order_counts[session_id] = completed_orders(session_id) + 1
 
 
 def get(session_id: str) -> list[dict]:
@@ -47,6 +56,7 @@ def get_committed_draft(session_id: str, draft_id: str) -> dict | None:
 
 def save_committed_draft(session_id: str, draft_id: str, result: dict) -> None:
     _committed_drafts.setdefault(session_id, {})[draft_id] = dict(result)
+    _order_counts[session_id] = completed_orders(session_id) + 1
     if session_id in _drafts:
         _drafts[session_id].pop(draft_id, None)
     clear(session_id)
@@ -54,6 +64,11 @@ def save_committed_draft(session_id: str, draft_id: str, result: dict) -> None:
 
 def clear(session_id: str) -> list[dict]:
     return _set(session_id, [])
+
+
+def reset_session(session_id: str) -> None:
+    clear(session_id)
+    _order_counts.pop(session_id, None)
 
 
 def add(session_id: str, item: dict, seats: int) -> list[dict]:

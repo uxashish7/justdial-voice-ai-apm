@@ -27,6 +27,10 @@ const state = {
   activeCase: null,
   matrixCases: [],
   matrixFamilies: [],
+  sessionCostInr: 0,
+  sessionOrders: 0,
+  sessionLeads: 0,
+  sessionTickets: 0,
 };
 
 function loadKeys() {
@@ -94,6 +98,19 @@ function costPer1kInr(modelKey, promptTok, outTok) {
 function formatInr(v) {
   return "₹" + (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 }
+function formatMicroInr(v) {
+  return "₹" + (v >= 10 ? v.toFixed(2) : v.toFixed(4));
+}
+function updateSessionOutcomeUi() {
+  const outcomes = (state.sessionOrders || 0) + (state.sessionLeads || 0) + (state.sessionTickets || 0);
+  const totEl = $("ueSessionTotal");
+  const outEl = $("ueCostPerOutcome");
+  if (totEl) totEl.textContent = formatMicroInr(state.sessionCostInr || 0);
+  if (outEl) {
+    outEl.textContent = outcomes > 0 ? `${formatMicroInr(state.sessionCostInr / outcomes)} (${outcomes})` : "Pending outcome";
+    outEl.className = outcomes > 0 ? "econ-save" : "";
+  }
+}
 function renderUnitEconomics(meta, outputText = "") {
   const box = $("unitEcon");
   if (!box || !meta) return;
@@ -101,6 +118,8 @@ function renderUnitEconomics(meta, outputText = "") {
   const outTok = outputText ? Math.max(1, Math.round(outputText.length / 4)) : 0;
   const modelKey = meta.model_key || $("model").value || "gemini-flash";
   const cost1k = costPer1kInr(modelKey, promptTok, outTok);
+  const turnCost = cost1k / 1000;
+  state.sessionCostInr += turnCost;
   const cmpKey = modelKey === "openai-heavy" ? "gemini-flash" : "openai-heavy";
   const cmpLabel = MODEL_PRICING_USD_PER_M[cmpKey].label;
   const cmpCost1k = costPer1kInr(cmpKey, promptTok, outTok);
@@ -131,15 +150,19 @@ function renderUnitEconomics(meta, outputText = "") {
     `<div class="econ-row"><span>Prompt / Out tokens</span><b>${promptTok.toLocaleString("en-IN")} / ~${outTok.toLocaleString("en-IN")}</b></div>` +
     `<div class="econ-row"><span>Est. Cost / 1k turns</span><b>${formatInr(cost1k)}</b></div>` +
     `<div class="econ-row"><span>Same turn (${cmpLabel})</span><b>${formatInr(cmpCost1k)}</b></div>` +
+    `<div class="econ-row"><span>Session Total ₹</span><b id="ueSessionTotal">₹0.0000</b></div>` +
+    `<div class="econ-row"><span>₹ / Completed Outcome</span><b id="ueCostPerOutcome">Pending outcome</b></div>` +
     savingsHtml +
     skuHtml +
     `<div class="econ-note">Est. LLM API cost (₹ @ 85/USD)</div>`;
+  updateSessionOutcomeUi();
 }
 
 function renderMeta(meta, outputText = "") {
   if (!meta) return;
+  const tracePart = meta.trace_id ? `  trace: ${meta.trace_id}` : "";
   let txt =
-    `model: ${meta.model}\nmode: ${meta.mode}\n` +
+    `model: ${meta.model}\nmode: ${meta.mode}${tracePart}\n` +
     `prompt: ${meta.prompt_tokens} tokens (${meta.system_chars} sys chars)\n` +
     `verbatim msgs: ${meta.verbatim_messages}  summarized: ${meta.summarized_messages}\n` +
     `summary used: ${meta.summary_used}`;
@@ -176,6 +199,8 @@ async function refreshCart() {
   try {
     const r = await fetch(state.base + "/cart?session_id=" + encodeURIComponent(state.session));
     const d = await r.json();
+    state.sessionOrders = Number(d.completed_orders || 0);
+    updateSessionOutcomeUi();
     const box = $("cart");
     if (!d.items.length) { box.innerHTML = "<em>empty</em>"; return; }
     box.innerHTML = d.items.map((i) =>
@@ -192,6 +217,9 @@ async function refreshOps() {
     const d = await r.json();
     const leads = d.leads || [];
     const tickets = d.tickets || [];
+    state.sessionLeads = leads.length;
+    state.sessionTickets = tickets.length;
+    updateSessionOutcomeUi();
     if (!leads.length && !tickets.length) { box.innerHTML = "<em>none</em>"; return; }
     const leadHtml = leads.map((l) => {
       const tagCls = l.intent_score === "High" ? "ops-tag ops-tag-high" : "ops-tag";
@@ -608,6 +636,10 @@ function init() {
   $("resetBtn").addEventListener("click", async () => {
     try { await fetch(state.base + "/session/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: state.session }) }); } catch {}
     state.session = newSession();
+    state.sessionCostInr = 0;
+    state.sessionOrders = 0;
+    state.sessionLeads = 0;
+    state.sessionTickets = 0;
     $("messages").innerHTML = '<div class="msg msg-system">Conversation reset.</div>';
     refreshCart(); refreshOps(); renderTrace([]);
     if ($("unitEcon")) $("unitEcon").innerHTML = "<em>Send a message to calculate.</em>";

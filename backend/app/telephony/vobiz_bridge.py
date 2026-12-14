@@ -231,15 +231,22 @@ def _get_clip(clip_id: str) -> bytes | None:
         return item[1] if item else None
 
 
+def _new_trace_id() -> str:
+    return f"tr_{secrets.token_hex(4)}"
+
+
 def _append_call_log(call_id: str, entry: dict[str, Any]) -> None:
     canon = _resolve_sid(call_id)
     if not canon:
         return
+    rec = dict(entry)
+    if not rec.get("trace_id"):
+        rec["trace_id"] = _new_trace_id()
     now = time.time()
     with _LOCK:
         _prune(_CALL_LOGS, now)
         prev = list(_CALL_LOGS.get(canon, (0.0, []))[1])
-        prev.append(entry)
+        prev.append(rec)
         _CALL_LOGS[canon] = (now + _TTL_SEC * 5, prev)
 
 
@@ -263,6 +270,8 @@ def _put_call_meta(call_id: str, meta: dict[str, Any]) -> None:
         _prune(_CALL_META, now)
         prev = dict(_CALL_META.get(canon, (0.0, {}))[1])
         prev.update(meta)
+        prev.setdefault("trace_id", _new_trace_id())
+        prev.setdefault("started_ts", round(now, 1))
         _CALL_META[canon] = (now + _TTL_SEC * 5, prev)
 
 
@@ -311,7 +320,9 @@ def _percentile(vals: list[float], pct: float) -> float:
     return round(float(s[idx]), 2)
 
 
-def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
+def _summarize_call(
+    turns: list[dict[str, Any]], meta: dict[str, Any], outcomes_count: int = 0
+) -> dict[str, Any]:
     ttfa_all = [float((t.get("latency") or {}).get("ttfa_ms") or 0.0) for t in turns if (t.get("latency") or {}).get("ttfa_ms")]
     ttfa_stream = [
         float((t.get("latency") or {}).get("ttfa_ms") or 0.0)
@@ -331,6 +342,20 @@ def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[s
     toks = [int((t.get("meta") or {}).get("prompt_tokens") or 0) for t in turns if (t.get("meta") or {}).get("prompt_tokens")]
     costs = [float((t.get("meta") or {}).get("cost_inr_per_1k") or 0.0) for t in turns if (t.get("meta") or {}).get("cost_inr_per_1k") is not None]
     total_tools = sum(len(t.get("tools") or []) for t in turns)
+
+    llm_cost_inr = round(
+        sum(float((t.get("meta") or {}).get("cost_inr_per_1k") or 0.0) / 1000.0 for t in turns), 4
+    )
+    ts_vals = [float(t.get("ts") or 0.0) for t in turns if t.get("ts")]
+    start_ts = float(meta.get("started_ts") or (min(ts_vals) if ts_vals else 0.0))
+    end_ts = max(ts_vals) if ts_vals else start_ts
+    span_sec = max(0.0, end_ts - start_ts) if turns else 0.0
+    lat_sec = sum(float((t.get("latency") or {}).get("total_ms") or 0.0) for t in turns) / 1000.0
+    duration_sec = round(max(span_sec, lat_sec), 1) if turns else 0.0
+    telecom_cost_inr = round((duration_sec / 60.0) * 0.45, 4)
+    total_cost_inr = round(llm_cost_inr + telecom_cost_inr, 4)
+    cost_per_outcome_inr = round(total_cost_inr / outcomes_count, 4) if outcomes_count > 0 else None
+
     return {
         "turn_count": len(turns),
         "p50_ttfa_ms": _percentile(ttfa_all, 0.50),
@@ -340,6 +365,12 @@ def _summarize_call(turns: list[dict[str, Any]], meta: dict[str, Any]) -> dict[s
         "gather_p50_ttfa_ms": _percentile(ttfa_gather, 0.50) if ttfa_gather else None,
         "avg_prompt_tokens": round(sum(toks) / len(toks), 1) if toks else 0.0,
         "avg_cost_inr_per_1k": round(sum(costs) / len(costs), 2) if costs else 0.0,
+        "llm_cost_inr": llm_cost_inr,
+        "call_duration_sec": duration_sec,
+        "telecom_cost_inr": telecom_cost_inr,
+        "total_cost_inr": total_cost_inr,
+        "completed_outcomes": outcomes_count,
+        "cost_per_outcome_inr": cost_per_outcome_inr,
         "total_tools": total_tools,
         "dial_ms": meta.get("dial_ms"),
     }
@@ -738,6 +769,7 @@ async def _process_gather_turn(
     t_start: float | None = None,
 ) -> None:
     session_id = req.session_id
+    turn_trace_id = req.trace_id or _new_trace_id()
     t0 = t_start if t_start is not None else time.perf_counter()
     try:
         async def _work() -> tuple[dict[str, Any], str, str, float]:
@@ -767,6 +799,7 @@ async def _process_gather_turn(
         out_tok = max(1, round(len(reply_text) / 4)) if reply_text else 0
         _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
+            "trace_id": meta.get("trace_id") or turn_trace_id,
             "engine": "gather",
             "speech": speech,
             "reply": reply_text,
@@ -794,6 +827,7 @@ async def _process_gather_turn(
         logger.warning("Background Vobiz turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, canon_sid)
         _append_call_log(canon_sid, {
             "ts": round(time.time(), 1),
+            "trace_id": meta.get("trace_id") or turn_trace_id,
             "engine": "gather",
             "speech": speech,
             "reply": "(timed out — asked caller to repeat)",
@@ -1126,17 +1160,22 @@ def telephony_call_log(call_sid: str) -> dict[str, Any]:
     items = cart_store.get(session_id) if session_id else []
     leads = jd_ops_store.get_leads(session_id) if session_id else []
     tickets = jd_ops_store.get_tickets(session_id) if session_id else []
+    confirmed_orders = cart_store.completed_orders(session_id) if session_id else 0
+    outcomes = len(leads) + len(tickets) + confirmed_orders
+    call_trace_id = meta.get("trace_id") or (turns[0].get("trace_id") if turns else None)
     return {
         "call_sid": canon_sid,
         "session_id": session_id,
+        "trace_id": call_trace_id,
         "verified": jd_ops_store.is_phone_verified(session_id) if session_id else False,
         "config": meta,
-        "summary": _summarize_call(turns, meta),
+        "summary": _summarize_call(turns, meta, outcomes_count=outcomes),
         "turns": turns,
         "cart": {
             "items": items,
             "monthly_total": sum(i["price_monthly"] * i["seats"] for i in items),
             "count": sum(i["seats"] for i in items),
+            "completed_orders": confirmed_orders,
         },
         "ops": {
             "leads": leads,

@@ -9,6 +9,7 @@ The same message assembly feeds both so streaming and batch are comparable.
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass, replace
 from typing import AsyncIterator
 
@@ -42,6 +43,7 @@ class ChatRequest:
     top_k: int = 4                    # chunks to retrieve
     rerank: bool = False              # rerank retrieved candidates
     skip_summary: bool = False        # bypass LLM history summarization on latency-sensitive calls
+    trace_id: str | None = None       # per-turn correlation ID
 
     def key_for(self, provider: str) -> str:
         return (self.keys or {}).get(provider, "")
@@ -181,10 +183,11 @@ async def _run_tool_loop(req, prov, spec, msgs, max_tokens, lat):
     return run.text, run.trace
 
 
-def _meta(spec, mode, msgs, older, session, trace=None):
+def _meta(spec, mode, msgs, older, session, trace=None, trace_id: str | None = None):
     from app.llm import tokens
     sys_chars = sum(len(m.content) for m in msgs if m.role == "system")
     return {
+        "trace_id": trace_id or f"tr_{uuid.uuid4().hex[:8]}",
         "model": spec.label,
         "model_key": spec.key,
         "mode": mode,
@@ -215,6 +218,7 @@ async def assemble_messages(req: ChatRequest) -> tuple[list[Message], dict | Non
 
 
 async def run_batch(req: ChatRequest) -> dict:
+    tid = req.trace_id or f"tr_{uuid.uuid4().hex[:8]}"
     lat = Latency()
     prov, spec, session, msgs, max_tokens, older, rag_meta = await _prepare(req, lat)
     trace = None
@@ -233,11 +237,11 @@ async def run_batch(req: ChatRequest) -> dict:
             text = comp.text
             lat.add("llm_ttft", lat.as_dict()["llm_total_ms"])  # batch: first token == full
     except ProviderError as e:
-        return {"error": str(e)}
+        return {"error": str(e), "trace_id": tid}
 
     _STORE.append(req.session_id, "user", req.message)
     _STORE.append(req.session_id, "assistant", text)
-    meta = _meta(spec, "batch", msgs, older, session, trace)
+    meta = _meta(spec, "batch", msgs, older, session, trace, trace_id=tid)
     meta["rag"] = rag_meta
     return {"text": text, "latency": lat.as_dict(), "meta": meta}
 
@@ -245,6 +249,7 @@ async def run_batch(req: ChatRequest) -> dict:
 async def run_stream(req: ChatRequest) -> AsyncIterator[dict]:
     import time
 
+    tid = req.trace_id or f"tr_{uuid.uuid4().hex[:8]}"
     lat = Latency()
     prov, spec, session, msgs, max_tokens, older, rag_meta = await _prepare(req, lat)
 
@@ -278,7 +283,7 @@ async def run_stream(req: ChatRequest) -> AsyncIterator[dict]:
                 elif ev["type"] == "result":
                     final_res = ev
         except ProviderError as e:
-            yield {"type": "error", "error": str(e)}
+            yield {"type": "error", "error": str(e), "trace_id": tid}
             return
 
         text = (final_res or {}).get("text", "")
@@ -291,7 +296,7 @@ async def run_stream(req: ChatRequest) -> AsyncIterator[dict]:
         lat.add("tool", tool_ms)
         _STORE.append(req.session_id, "user", req.message)
         _STORE.append(req.session_id, "assistant", text)
-        meta = _meta(spec, "stream(tools)", msgs, older, session, trace)
+        meta = _meta(spec, "stream(tools)", msgs, older, session, trace, trace_id=tid)
         meta["rag"] = rag_meta
         yield {"type": "done", "latency": lat.as_dict(), "meta": meta}
         return
@@ -313,13 +318,13 @@ async def run_stream(req: ChatRequest) -> AsyncIterator[dict]:
             pieces.append(delta)
             yield {"type": "delta", "text": delta}
     except ProviderError as e:
-        yield {"type": "error", "error": str(e)}
+        yield {"type": "error", "error": str(e), "trace_id": tid}
         return
 
     lat.add("llm_total", (time.perf_counter() - start) * 1000.0)
     text = "".join(pieces)
     _STORE.append(req.session_id, "user", req.message)
     _STORE.append(req.session_id, "assistant", text)
-    meta = _meta(spec, "stream", msgs, older, session)
+    meta = _meta(spec, "stream", msgs, older, session, trace_id=tid)
     meta["rag"] = rag_meta
     yield {"type": "done", "latency": lat.as_dict(), "meta": meta}

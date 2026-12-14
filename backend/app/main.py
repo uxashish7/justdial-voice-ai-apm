@@ -71,14 +71,16 @@ _KEY_HEADERS = {
 
 # --- lightweight request diagnostics (last N chat calls), inspectable via /debug/chat_log ---
 import time as _time
+import uuid as _uuid
 from collections import deque as _deque
 
 _CHAT_LOG = _deque(maxlen=40)
 
 
-def _log_chat(body: "ChatBody", request: Request, tool_calls, error) -> None:
+def _log_chat(body: "ChatBody", request: Request, tool_calls, error, trace_id: str = "") -> None:
     _CHAT_LOG.append({
         "t": round(_time.time(), 1),
+        "trace_id": trace_id,
         "model_key": body.model_key,
         "tools_enabled": body.tools_enabled,
         "enabled_tools": body.enabled_tools,
@@ -123,7 +125,7 @@ class ChatBody(BaseModel):
     skip_summary: bool = False
 
 
-def _to_request(body: ChatBody, keys: dict[str, str]) -> ChatRequest:
+def _to_request(body: ChatBody, keys: dict[str, str], trace_id: str | None = None) -> ChatRequest:
     return ChatRequest(
         session_id=body.session_id,
         message=body.message,
@@ -141,6 +143,7 @@ def _to_request(body: ChatBody, keys: dict[str, str]) -> ChatRequest:
         top_k=body.top_k,
         rerank=body.rerank,
         skip_summary=body.skip_summary,
+        trace_id=trace_id or f"tr_{_uuid.uuid4().hex[:8]}",
     )
 
 
@@ -204,6 +207,7 @@ def cart(session_id: str) -> dict:
         "items": items,
         "monthly_total": sum(i["price_monthly"] * i["seats"] for i in items),
         "count": sum(i["seats"] for i in items),
+        "completed_orders": cart_store.completed_orders(session_id),
     }
 
 
@@ -222,8 +226,9 @@ def ops(session_id: str) -> dict:
 @app.post("/chat")
 async def chat(body: ChatBody, request: Request):
     keys = resolve_keys(request)
-    result = await run_batch(_to_request(body, keys))
-    _log_chat(body, request, (result.get("meta") or {}).get("tool_calls"), result.get("error"))
+    tid = f"tr_{_uuid.uuid4().hex[:8]}"
+    result = await run_batch(_to_request(body, keys, trace_id=tid))
+    _log_chat(body, request, (result.get("meta") or {}).get("tool_calls"), result.get("error"), trace_id=tid)
     return result
 
 
@@ -237,7 +242,8 @@ def debug_chat_log() -> dict:
 @app.post("/chat/stream")
 async def chat_stream(body: ChatBody, request: Request):
     keys = resolve_keys(request)
-    req = _to_request(body, keys)
+    tid = f"tr_{_uuid.uuid4().hex[:8]}"
+    req = _to_request(body, keys, trace_id=tid)
 
     async def gen():
         tool_calls = None
@@ -250,7 +256,7 @@ async def chat_stream(body: ChatBody, request: Request):
                     error = event.get("error")
                 yield f"data: {json.dumps(event)}\n\n"
         finally:
-            _log_chat(body, request, tool_calls, error)
+            _log_chat(body, request, tool_calls, error, trace_id=tid)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 
@@ -260,7 +266,7 @@ def session_reset(payload: dict):
     sid = (payload or {}).get("session_id")
     if sid:
         reset_session(sid)
-        cart_store.clear(sid)
+        cart_store.reset_session(sid)
         jd_ops_store.clear_ops(sid)
     return {"status": "ok"}
 
