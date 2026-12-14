@@ -102,3 +102,16 @@
 - `rag_stream` / `msme_smart_assist_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
 - `rag_stream` / `hinglish_sixer_pricing`: answered accurately from retrieved RAG chunks without an extra `product_info` round-trip.
 - `rag_stream` / `hinglish_delhi_ac_quotes`: answered accurately from retrieved RAG chunks without an extra `lookup_verified_quotes` round-trip.
+
+## 7. Multi-Turn State & Recovery
+
+- **Timestamp (UTC):** `2026-12-14 07:59:40 UTC` (`live` · `gemini-flash`)
+
+| Scenario | Preset | Turns | State & Recovery Verified | p50 Turn (ms) | Status |
+| :--- | :--- | ---: | :--- | ---: | :--- |
+| `mt_draft_invalidation` | `msme` | 3 | Draft Invalidation & Fresh Checkout Commit (add_to_cart,prepare_checkout -> remove_item,add_to_cart,prepare_checkout -> checkout) | 4968.52 | PASS |
+| `mt_lead_name_recovery` | `genie` | 2 | Placeholder Lead Rejection & Name Recovery (qualify_and_log_lead -> qualify_and_log_lead) | 3347.9 | PASS |
+| `mt_tel_pin_recovery` | `msme` | 2 | Phone Session Wrong-PIN Block & Hindi Spoken PIN Recovery (verify_caller_pin -> verify_caller_pin,add_to_cart) | 4496.39 | PASS |
+| `mt_barge_in_context` | `msme` | 2 | Barge-In Cancellation Annotation & Clean Context Switch (text -> text) | 2822.38 | PASS |
+
+> **Multi-Turn Summary:** `4/4` state-correction & recovery scenarios passed (overall turn p50 `4327.39 ms`).

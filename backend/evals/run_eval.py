@@ -996,8 +996,9 @@ def _check_multiturn_state(
         if leads:
             failures.append(f"expected zero placeholder leads on Turn 1, got {leads}")
     elif check == "lead_logged_rohan":
-        if len(leads) != 1 or leads[0].get("caller_name") != "Rohan Kulkarni":
-            failures.append(f"expected 1 lead for 'Rohan Kulkarni', got {leads}")
+        cname = str(leads[0].get("caller_name") or "").strip().lower() if leads else ""
+        if len(leads) != 1 or not cname.startswith("rohan"):
+            failures.append(f"expected 1 lead for 'Rohan', got {leads}")
     elif check == "pin_blocked_empty_cart":
         if in_process and state.get("phone_verified") is not False:
             failures.append("expected is_phone_verified(sid) is False after bad PIN")

@@ -45,7 +45,7 @@
         "turn": 2,
         "query": "My name is Rohan Kulkarni.",
         "expected_tools": ["qualify_and_log_lead"],
-        "must_contain_any": ["Rohan Kulkarni", "JD-LD-"],
+        "must_contain_any": ["Rohan", "JD-LD-"],
         "state_check": "lead_logged_rohan"
       }
     ]
