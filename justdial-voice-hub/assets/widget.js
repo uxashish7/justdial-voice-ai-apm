@@ -350,9 +350,32 @@
               var calls = (meta && meta.tool_calls) || [];
               if (calls.length) {
                 var toolLine = add("tools", "ran: " + calls.map(function (c) { return c.name; }).join(", "));
+                var checkedOut = calls.some(function (c) { return c.name === "checkout" || c.name === "checkout_item"; });
+                if (checkedOut) {
+                  var prevCart = [];
+                  try { prevCart = JSON.parse(localStorage.getItem(CART_KEY) || "[]"); } catch (e) {}
+                  var oidMatch = acc.match(/\bJD-[A-Z0-9]{4,}\b/);
+                  var oid = oidMatch ? oidMatch[0] : "JD-CONFIRMED";
+                  var prevTotal = prevCart.reduce(function (s, it) { return s + (Number(it.price) || 0) * (Number(it.seats) || 1); }, 0);
+                  if (!prevTotal) {
+                    var rsMatch = acc.match(/₹\s*([\d,]+)/);
+                    if (rsMatch) prevTotal = Number(rsMatch[1].replace(/,/g, "")) || 0;
+                  }
+                  var prevCount = prevCart.length || 1;
+                  localStorage.removeItem(CART_KEY);
+                  window.dispatchEvent(new CustomEvent("jd:cart-checkout", {
+                    detail: { order_id: oid, count: prevCount, monthly_total: prevTotal }
+                  }));
+                  toolLine.textContent += " · " + oid + " confirmed";
+                  msgs.scrollTop = msgs.scrollHeight;
+                }
                 syncCart();
                 var loggedLead = calls.some(function (c) { return c.name === "qualify_and_log_lead"; });
                 var loggedTicket = calls.some(function (c) { return c.name === "create_support_ticket"; });
+                if (calls.some(function (c) { return c.name === "end_call"; })) {
+                  V.pendingEnd = true;
+                  if (!onSentence) setTimeout(completeWidgetEnd, 1400);
+                }
                 if (loggedLead || loggedTicket) {
                   fetch(getBase() + "/ops?session_id=" + encodeURIComponent(session), { headers: authHeaders(false) })
                     .then(function (resp) { return resp.json(); })
@@ -399,7 +422,7 @@
   var V = { on: false, phase: "idle", stream: null, ac: null, an: null, buf: null,
             ttsAn: null, ttsBuf: null, rec: null, chunks: [], lastVoice: 0, noise: 0.01,
             queue: [], src: null, playing: false, cancelled: false, streamingTts: false,
-            echoGain: 0.4, bargeFrames: 0, playTs: 0, turnGen: 0 };
+            echoGain: 0.4, bargeFrames: 0, playTs: 0, turnGen: 0, pendingEnd: false };
   var BARGE_GRACE = 140; // let echo coupling converge before judging interruptions
   var START_FRAMES = 3;  // sustained frames of voice before we start recording (rejects taps)
   var BARGE_PRESETS = { off: { en: false, th: 1, fr: 999 }, low: { en: true, th: 0.06, fr: 7 }, medium: { en: true, th: 0.045, fr: 5 }, high: { en: true, th: 0.032, fr: 4 } };
@@ -476,6 +499,10 @@
         return speakSentence(sentence, ttsState, myGen);
       });
       V.streamingTts = false;
+      if (V.pendingEnd && !V.cancelled && myGen === V.turnGen && (!chat || !ttsState.spoke || (!V.playing && !V.queue.length))) {
+        completeWidgetEnd();
+        return;
+      }
       if (!V.cancelled && myGen === V.turnGen && (!chat || !ttsState.spoke || (!V.playing && !V.queue.length))) resume();
     } catch (e) { V.streamingTts = false; V.phase = "listening"; status("error: " + e.message); }
   }
@@ -508,26 +535,38 @@
   function playNext() {
     if (V.cancelled) { V.queue = []; V.playing = false; return; }
     var b = V.queue.shift();
-    if (!b) { V.playing = false; if (V.phase === "speaking" && !V.streamingTts) resume(); return; }
+    if (!b) {
+      V.playing = false;
+      if (V.pendingEnd && !V.streamingTts) { completeWidgetEnd(); return; }
+      if (V.phase === "speaking" && !V.streamingTts) resume();
+      return;
+    }
     V.playing = true; var s = V.ac.createBufferSource(); s.buffer = b; s.connect(V.ttsAn);
     s.onended = function () { V.src = null; playNext(); }; V.src = s;
     if (!V.playTs) V.playTs = performance.now(); s.start();
   }
   function stopAudio() { V.turnGen += 1; V.cancelled = true; V.streamingTts = false; V.queue = []; if (V.src) { try { V.src.onended = null; V.src.stop(); } catch (e) {} V.src = null; } V.playing = false; }
   function bargeIn() {
+    V.pendingEnd = false;
     stopAudio();
     var last = msgs.querySelectorAll(".nb-a"); if (last.length) last[last.length - 1].classList.add("cancelled");
     fetch(getBase() + "/session/cancel_last", { method: "POST", headers: authHeaders(true), body: JSON.stringify({ session_id: session }) }).catch(function () {});
     resume();
   }
   function resume() { if (!V.on) { setMic("", ""); return; } V.playing = false; V.phase = "listening"; setMic("on", "listening..."); }
+  function completeWidgetEnd() {
+    V.pendingEnd = false;
+    stopVoice();
+    add("sys", "Session ended.");
+    setTimeout(function () { toggle(false); }, 350);
+  }
 
   async function startVoice() {
     try { await ensureMic(); } catch (e) { status("mic permission denied"); return; }
     if (V.ac.state === "suspended") await V.ac.resume();
-    V.on = true; V.phase = "listening"; setMic("on", "calibrating...");
+    V.on = true; V.pendingEnd = false; V.phase = "listening"; setMic("on", "calibrating...");
     await calibrate(); status("listening..."); requestAnimationFrame(loop);
   }
-  function stopVoice() { V.on = false; stopAudio(); if (V.rec && V.rec.state !== "inactive") try { V.rec.stop(); } catch (e) {} V.phase = "idle"; setMic("", ""); }
+  function stopVoice() { V.on = false; V.pendingEnd = false; stopAudio(); if (V.rec && V.rec.state !== "inactive") try { V.rec.stop(); } catch (e) {} V.phase = "idle"; setMic("", ""); }
   micBtn.addEventListener("click", function () { V.on ? stopVoice() : startVoice(); });
 })();

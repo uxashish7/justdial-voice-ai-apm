@@ -14,7 +14,7 @@ import logging
 import re
 import time
 import uuid
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 import numpy as np
 from fastapi import WebSocket
@@ -60,6 +60,7 @@ class CascadedStreamSession:
         append_log: Callable[[str, dict[str, Any]], None],
         put_meta: Callable[[str, dict[str, Any]], None],
         est_cost_fn: Callable[[str, int, int], float],
+        hangup_fn: Callable[[], Awaitable[Any]] | None = None,
         play_chunk_bytes: int = 2400,
     ) -> None:
         self.vobiz_ws = vobiz_ws
@@ -73,6 +74,7 @@ class CascadedStreamSession:
         self.append_log = append_log
         self.put_meta = put_meta
         self.est_cost_fn = est_cost_fn
+        self.hangup_fn = hangup_fn
         self.play_chunk_bytes = play_chunk_bytes
 
         self._ws_send_lock = asyncio.Lock()
@@ -81,6 +83,7 @@ class CascadedStreamSession:
         self._play_started_at = 0.0
         self._barge_ins = 0
         self._turn_gen = 0
+        self._end_requested = False
         self._waiting_cue_cache: dict[tuple[str, str, str], bytes] = {}
         self._cue_lock = asyncio.Lock()
 
@@ -483,6 +486,20 @@ class CascadedStreamSession:
             },
         })
 
+        if "end_call" in tool_names and my_gen == self._turn_gen:
+            if audio_chunks > 0:
+                wait_sec = max(0.0, self._playback_until - time.perf_counter()) + 0.35
+                if wait_sec > 0:
+                    await asyncio.sleep(min(wait_sec, 8.0))
+            if self.hangup_fn is not None:
+                try:
+                    await self.hangup_fn()
+                except Exception:
+                    logger.exception("CascadedStream hangup_fn failed for %s", self.canon_sid)
+            else:
+                self.put_meta(self.canon_sid, {"ended": True})
+            self._end_requested = True
+
     async def _cancel_active_turn(self) -> None:
         self._turn_gen += 1
         if self._active_turn and not self._active_turn.done():
@@ -552,15 +569,19 @@ class CascadedStreamSession:
                 )
 
         try:
-            while True:
+            while not self._end_requested:
                 try:
                     msg_ws = await asyncio.wait_for(self.vobiz_ws.receive(), timeout=0.1)
                 except asyncio.TimeoutError:
+                    if self._end_requested:
+                        break
                     if recording and (time.perf_counter() - last_voice_ts) >= endpoint_sec:
                         _launch_utterance()
                     continue
 
                 if msg_ws.get("type") == "websocket.disconnect":
+                    break
+                if self._end_requested:
                     break
                 txt = msg_ws.get("text")
                 if not txt:

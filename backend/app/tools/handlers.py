@@ -643,3 +643,14 @@ def verify_caller_pin(session_id: str, pin: str) -> dict:
         }
     return {"status": "auth_required", "verified": False,
             "error": "Invalid PIN. Please ask the caller to repeat their 4-digit caller PIN."}
+
+
+# ---- 17. end call / close session ----
+def end_call(reason: str = "user_requested") -> dict:
+    clean_reason = " ".join(str(reason or "user_requested").strip().split())[:120] or "user_requested"
+    return {
+        "status": "ending",
+        "end_session": True,
+        "reason": clean_reason,
+        "message": "Ending session cleanly after goodbye.",
+    }

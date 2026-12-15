@@ -17,7 +17,7 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 from urllib.parse import urlencode
 from xml.sax.saxutils import escape
 
@@ -78,6 +78,7 @@ _MSME_TOOLS = [
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
     "sort_products", "top_k_expensive", "remove_item", "checkout_item",
     "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
+    "end_call",
 ]
 
 _PHONE_PRESETS: dict[str, dict[str, Any]] = {
@@ -95,7 +96,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
     },
     "support": {
         "top_k": 5,
-        "enabled_tools": ["create_support_ticket"],
+        "enabled_tools": ["create_support_ticket", "end_call"],
         "asr_language": "en",
         "voice": "Monika (Indian)",
         "prompt": (
@@ -106,7 +107,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
     },
     "genie": {
         "top_k": 4,
-        "enabled_tools": ["lookup_verified_quotes", "qualify_and_log_lead"],
+        "enabled_tools": ["lookup_verified_quotes", "qualify_and_log_lead", "end_call"],
         "asr_language": "en",
         "voice": "Monika (Indian)",
         "prompt": (
@@ -118,7 +119,7 @@ _PHONE_PRESETS: dict[str, dict[str, Any]] = {
         "top_k": 4,
         "enabled_tools": [
             "lookup_verified_quotes", "qualify_and_log_lead",
-            "product_info", "savings_annual_vs_monthly",
+            "product_info", "savings_annual_vs_monthly", "end_call",
         ],
         "asr_language": "hi",
         "voice": "Monika (Indian)",
@@ -139,6 +140,8 @@ _PHONE_RULES = (
     "Before executing any write tool (add_to_cart, remove_item, checkout_item, checkout, clear_cart, qualify_and_log_lead, create_support_ticket), "
     "ask the caller for their 4-digit caller PIN (NEVER guess or quote any example digits like 1234) and call verify_caller_pin first, "
     "converting any spoken Hindi/English number words into 4 digits. "
+    "If the caller explicitly asks to end or hang up the call (e.g. 'end this call', 'close session', 'disconnect', 'मैं इस call को समाप्त करना चाहता हूँ'), "
+    "say a brief warm goodbye and call end_call. Do NOT call end_call for casual 'thank you' unless they explicitly ask to end. "
     "Strict capability guardrails: You CANNOT send emails, collect email addresses, or transfer/connect calls to a human representative on this automated line. "
     "If the caller asks you to send an email or transfer to a customer representative, clearly say NO—explain that email sending and live agent transfer are not available on this automated call, and instead offer to log a callback lead via qualify_and_log_lead or a support ticket via create_support_ticket after verifying their 4-digit PIN."
 )
@@ -822,7 +825,9 @@ async def _process_gather_turn(
                 "cost_inr_per_1k": _est_cost_inr_per_1k(req.model_key, prompt_tok, out_tok),
             },
         })
-        _put_turn(turn_id, {"status": "done", "inner": inner, "gather_lang": gather_lang})
+        _put_turn(turn_id, {"status": "done", "inner": inner, "gather_lang": gather_lang, "end_call": ("end_call" in tool_names)})
+        if "end_call" in tool_names:
+            _put_call_meta(canon_sid, {"ended": True})
     except asyncio.TimeoutError:
         logger.warning("Background Vobiz turn %s timed out after %.1fs for %s", turn_id, _GATHER_TIMEOUT_SEC, canon_sid)
         _append_call_log(canon_sid, {
@@ -955,6 +960,8 @@ async def telephony_poll(request: Request) -> Response:
 
         turn_lang = str(turn.get("gather_lang") or gather_lang)
         if turn.get("status") == "done":
+            if turn.get("end_call"):
+                return _xml_resp(f'<?xml version="1.0" encoding="UTF-8"?><Response>{turn["inner"]}<Hangup/></Response>')
             return _xml_resp(_gather_xml(turn["inner"], gather_url, turn_lang))
 
         if attempt >= _MAX_POLL_ATTEMPTS:
@@ -1090,6 +1097,8 @@ async def telephony_call(body: CallBody, request: Request):
         )
 
     ctx = _ctx_from_body(body, request)
+    ctx["vobiz_auth_id"] = aid
+    ctx["vobiz_auth_token"] = tok
     engine = ctx["engine"]
     call_token = secrets.token_urlsafe(16)
     _put_ctx(call_token, ctx)
@@ -1150,6 +1159,24 @@ async def telephony_call(body: CallBody, request: Request):
     }
 
 
+async def _hangup_vobiz_call(canon_sid: str, aid: str = "", tok: str = "") -> None:
+    canon = _resolve_sid(canon_sid) or canon_sid
+    if canon:
+        _put_call_meta(canon, {"ended": True})
+    auth_id = (aid or os.getenv("VOBIZ_AUTH_ID") or "").strip()
+    auth_tok = (tok or os.getenv("VOBIZ_AUTH_TOKEN") or "").strip()
+    if not (auth_id and auth_tok and canon):
+        return
+    try:
+        client = _HTTP.get()
+        await client.delete(
+            f"https://api.vobiz.ai/api/v1/Account/{auth_id}/Call/{canon}/",
+            headers={"X-Auth-ID": auth_id, "X-Auth-Token": auth_tok},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Vobiz hangup DELETE failed for %s: %s", canon, exc)
+
+
 @router.get("/call_log")
 def telephony_call_log(call_sid: str) -> dict[str, Any]:
     raw_sid = (call_sid or "").strip()
@@ -1167,6 +1194,7 @@ def telephony_call_log(call_sid: str) -> dict[str, Any]:
         "call_sid": canon_sid,
         "session_id": session_id,
         "trace_id": call_trace_id,
+        "ended": bool(meta.get("ended", False)),
         "verified": jd_ops_store.is_phone_verified(session_id) if session_id else False,
         "config": meta,
         "summary": _summarize_call(turns, meta, outcomes_count=outcomes),
@@ -1233,6 +1261,12 @@ class VobizStreamRelay:
         session_id = f"tel-{canon_sid}"
 
         ctx = _effective_ctx(call_token, refresh=True)
+        vobiz_aid = str(ctx.get("vobiz_auth_id") or "").strip()
+        vobiz_tok = str(ctx.get("vobiz_auth_token") or "").strip()
+
+        async def _hangup_this_call() -> None:
+            await _hangup_vobiz_call(canon_sid, vobiz_aid, vobiz_tok)
+
         engine = _resolve_inbound_engine(ctx, _normalize_engine(ctx.get("engine")), call_token)
         if engine == "cascaded_stream":
             resolved_keys = {
@@ -1253,6 +1287,7 @@ class VobizStreamRelay:
                     append_log=_append_call_log,
                     put_meta=_put_call_meta,
                     est_cost_fn=_est_cost_inr_per_1k,
+                    hangup_fn=_hangup_this_call,
                     play_chunk_bytes=_PLAY_AUDIO_CHUNK_BYTES,
                 ).run()
             finally:
@@ -1338,7 +1373,10 @@ class VobizStreamRelay:
 
                 t_up = asyncio.create_task(self._vobiz_to_gemini(gemini_ws, turn_clock))
                 t_dn = asyncio.create_task(
-                    self._gemini_to_vobiz(gemini_ws, stream_id, canon_sid, session_id, gemini_key, start_cfg, turn_clock)
+                    self._gemini_to_vobiz(
+                        gemini_ws, stream_id, canon_sid, session_id, gemini_key, start_cfg, turn_clock,
+                        hangup_fn=_hangup_this_call,
+                    )
                 )
                 done, pending = await asyncio.wait({t_up, t_dn}, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
@@ -1408,8 +1446,11 @@ class VobizStreamRelay:
         gemini_key: str,
         start_cfg: dict[str, Any],
         turn_clock: dict[str, Any],
+        hangup_fn: Callable[[], Awaitable[Any]] | None = None,
     ) -> None:
         awaiting_tool_audio = False
+        end_requested = False
+        play_until = 0.0
         in_buf: list[str] = []
         out_buf: list[str] = []
         turn_tools: list[str] = []
@@ -1480,6 +1521,7 @@ class VobizStreamRelay:
                 if sc:
                     if sc.get("interrupted"):
                         awaiting_tool_audio = False
+                        play_until = 0.0
                         turn_clock["model_speaking"] = False
                         await self.vobiz_ws.send_json({"event": "clearAudio", "streamId": stream_id})
                     in_tr = sc.get("inputTranscription")
@@ -1504,6 +1546,7 @@ class VobizStreamRelay:
                                 pcm_out = base64.b64decode(inline["data"])
                             except Exception:
                                 continue
+                            play_until = max(play_until, time.perf_counter()) + (len(pcm_out) / 48000.0)
                             for i in range(0, len(pcm_out), _PLAY_AUDIO_CHUNK_BYTES):
                                 chunk_b64 = base64.b64encode(
                                     pcm_out[i : i + _PLAY_AUDIO_CHUNK_BYTES]
@@ -1523,6 +1566,19 @@ class VobizStreamRelay:
                             out_buf.append(part["text"])
                     if sc.get("turnComplete") and not awaiting_tool_audio:
                         _flush_turn()
+                        if end_requested:
+                            if play_until > 0:
+                                wait_sec = max(0.0, play_until - time.perf_counter()) + 0.35
+                                if wait_sec > 0:
+                                    await asyncio.sleep(min(wait_sec, 8.0))
+                            if hangup_fn is not None:
+                                try:
+                                    await hangup_fn()
+                                except Exception:
+                                    logger.exception("Live stream hangup_fn failed for %s", canon_sid)
+                            else:
+                                _put_call_meta(canon_sid, {"ended": True})
+                            return
 
                 tc = payload.get("toolCall")
                 if tc:
@@ -1538,6 +1594,8 @@ class VobizStreamRelay:
                         )
                         tool_ms_acc += (time.perf_counter() - t_tool) * 1000.0
                         turn_tools.append(name)
+                        if name == "end_call":
+                            end_requested = True
                         fn_responses.append({
                             "id": fc.get("id"),
                             "name": name,

@@ -270,6 +270,7 @@ const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
   "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
+  "end_call",
 ];
 
 const PERSONA_PRESETS = {
@@ -285,7 +286,7 @@ const PERSONA_PRESETS = {
     knowledge: "rag",
     top_k: 5,
     tools_enabled: true,
-    enabled_tools: ["create_support_ticket"],
+    enabled_tools: ["create_support_ticket", "end_call"],
     asr_language: "en",
     prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'.",
   },
@@ -293,7 +294,7 @@ const PERSONA_PRESETS = {
     knowledge: "rag",
     top_k: 4,
     tools_enabled: true,
-    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "end_call"],
     asr_language: "en",
     prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Always call lookup_verified_quotes for verified local listings, ratings, badges, response times, and INR quote ranges, and before calling qualify_and_log_lead when the user wants a callback or shares a requirement with city/budget, make sure you have their real name (ask briefly if not provided yet). Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
   },
@@ -301,7 +302,7 @@ const PERSONA_PRESETS = {
     knowledge: "rag",
     top_k: 4,
     tools_enabled: true,
-    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly"],
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "product_info", "savings_annual_vs_monthly", "end_call"],
     asr: "elevenlabs",
     asr_language: "auto",
     tts: "elevenlabs",

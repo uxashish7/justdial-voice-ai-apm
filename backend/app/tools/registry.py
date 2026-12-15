@@ -135,6 +135,15 @@ TOOLS: tuple[ToolSpec, ...] = (
                  },
              }, ["pin"]),
              H.verify_caller_pin, True),
+    ToolSpec("end_call",
+             "End the active call or voice/chat session after delivering a brief warm goodbye. ONLY call when the user explicitly asks to end/close the call or session.",
+             _schema({
+                 "reason": {
+                     "type": "string",
+                     "description": "Short reason for ending the call or session, e.g. 'user_requested'.",
+                 },
+             }),
+             H.end_call, False),
 )
 
 _BY_NAME = {t.name: t for t in TOOLS}

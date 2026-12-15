@@ -26,6 +26,7 @@ const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
   "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
+  "end_call",
 ];
 const HINGLISH_LAYER =
   " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
@@ -44,7 +45,7 @@ const PRESETS = {
     knowledge: "rag",
     top_k: 5,
     tools_enabled: true,
-    enabled_tools: ["create_support_ticket"],
+    enabled_tools: ["create_support_ticket", "end_call"],
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
@@ -54,7 +55,7 @@ const PRESETS = {
     knowledge: "rag",
     top_k: 4,
     tools_enabled: true,
-    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "end_call"],
     asr_language: "en",
     tts: "elevenlabs",
     voice: "Monika (Indian)",
@@ -528,6 +529,10 @@ function renderCallLog(d) {
 
   renderEconomics(d.summary, turns, d.config);
   renderCartAndOps(d);
+  if (d.ended) {
+    setStatusPill("ended", false);
+    if (state.pollTimer) stopPoll("Call ended cleanly.");
+  }
 }
 
 // ---- Polling & API calls ----

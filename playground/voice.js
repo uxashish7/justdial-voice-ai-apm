@@ -41,7 +41,7 @@ const state = {
   speechEndTs: 0,
   // Web Audio TTS playback + double-talk barge state
   ttsAnalyser: null, ttsBuf: null, queue: [], source: null, playing: false,
-  cancelled: false, streamingTts: false, mode: "batch", turnGen: 0,
+  cancelled: false, streamingTts: false, mode: "batch", turnGen: 0, pendingEnd: false,
   playStartTs: 0, echoGain: 0.4, bargeFrames: 0, turnStart: 0, firstAudioAt: 0,
   // Gemini Live (Speech-to-Speech) state
   liveWs: null, workletReady: false, liveWorklet: null, liveProc: null, liveGain: null,
@@ -324,6 +324,9 @@ async function pipelineBatch(userText, asrMs, myGen = state.turnGen) {
   await enqueue(tts.audio, myGen);
   if (state.cancelled || myGen !== state.turnGen) return;
   finishTurn(lat, "batch", chat.meta);
+  if (state.pendingEnd && !state.playing && !state.queue.length) {
+    stop("Session ended — press the mic to start again.");
+  }
 }
 
 // ---- streaming: speak sentence-by-sentence as the LLM writes ----
@@ -401,6 +404,10 @@ async function pipelineStream(userText, asrMs, myGen = state.turnGen) {
     tool_ms: toolMs, tts_ms: firstSynthMs, buffer_ms: Number($("buffer").value),
   };
   finishTurn(lat, "stream", meta);
+  if (state.pendingEnd && !state.playing && !state.queue.length) {
+    stop("Session ended — press the mic to start again.");
+    return;
+  }
   if (!state.cancelled && myGen === state.turnGen && !state.playing && !state.queue.length) resumeListening();
 }
 
@@ -473,6 +480,7 @@ function finishTurn(lat, mode, meta = null) {
   renderPie(lat);
   const toolsPart = r.tool_ms > 0 ? ` + Tools ${r.tool_ms}` : "";
   const calls = (meta && meta.tool_calls) || [];
+  if (calls.some((c) => c.name === "end_call")) state.pendingEnd = true;
   const toolsTag = calls.length ? ` [tools: ${calls.map((c) => c.name).join(", ")}]` : "";
   addMetaLine(`[${mode}] TTFA ${ttfa}ms = ASR ${r.asr_ms} + RAG ${r.rag_ms} + LLM ${r.llm_total_ms}${toolsPart} + TTS ${r.tts_ms} + buffer ${r.buffer_ms} + other ${otherMs}${toolsTag}`);
   refreshVoiceCartAndOps();
@@ -514,7 +522,15 @@ async function enqueue(arrayBuffer, myGen = state.turnGen) {
 function playNext() {
   if (state.cancelled) { state.queue = []; state.playing = false; return; }
   const buf = state.queue.shift();
-  if (!buf) { state.playing = false; if (state.phase === "speaking" && !state.streamingTts) resumeListening(); return; }
+  if (!buf) {
+    state.playing = false;
+    if (state.pendingEnd && !state.streamingTts) {
+      stop("Session ended — press the mic to start again.");
+      return;
+    }
+    if (state.phase === "speaking" && !state.streamingTts) resumeListening();
+    return;
+  }
   state.playing = true;
   const src = state.ac.createBufferSource();
   src.buffer = buf;
@@ -535,6 +551,7 @@ function stopPlayback() {
 }
 
 function bargeIn() {
+  state.pendingEnd = false;
   stopPlayback();
   if (state.lastBubble) state.lastBubble.classList.add("cancelled");
   fetch(BASE + "/session/cancel_last", {
@@ -649,6 +666,10 @@ function playLivePcm24k(b64) {
     state.liveSources = state.liveSources.filter((x) => x !== src);
     if (!state.liveSources.length && state.on && state.phase === "speaking") {
       state.playing = false;
+      if (state.pendingEnd) {
+        stopLive("Session ended — press the mic to start again.");
+        return;
+      }
       setPhase("listening", "listening (live)...");
     }
   };
@@ -730,6 +751,7 @@ async function startLive() {
   if (state.ac.state === "suspended") await state.ac.resume();
 
   state.on = true;
+  state.pendingEnd = false;
   state.liveFirstAudioAt = 0;
   state.liveFirstPlayDelayMs = 0;
   state.lastLocalVoiceTs = 0;
@@ -804,6 +826,7 @@ async function startLive() {
       if (state.on) setPhase("listening", "listening (live)...");
     } else if (msg.type === "tool_calls") {
       const calls = msg.calls || [];
+      if (calls.some((c) => c.name === "end_call")) state.pendingEnd = true;
       state.liveTurnTools.push(...calls);
       state.liveTurnToolMs += calls.reduce((s, c) => s + (c.ms || 0), 0);
       refreshVoiceCartAndOps();
@@ -830,6 +853,9 @@ async function startLive() {
       state.liveTurnToolMs = 0;
       state.liveAgentBubble = null;
       state.liveUserBubble = null;
+      if (state.pendingEnd && !state.liveSources.length) {
+        stopLive("Session ended — press the mic to start again.");
+      }
     } else if (msg.type === "error") {
       addMetaLine("[live error] " + msg.error);
       stopLive("live error: " + msg.error);
@@ -849,6 +875,7 @@ async function startLive() {
 
 function stopLive(reason = "stopped") {
   state.on = false;
+  state.pendingEnd = false;
   detachLiveMicCapture();
   stopLiveAudio();
   releaseMic();
@@ -870,19 +897,21 @@ async function start() {
   try { await ensureMic(); } catch (e) { setPhase("idle", "mic permission denied"); return; }
   if (state.ac.state === "suspended") await state.ac.resume();
   state.on = true;
+  state.pendingEnd = false;
   setPhase("listening", "calibrating mic...");
   await calibrate();
   setPhase("listening", "listening...");
   if ($("asr").value === "browser") startBrowserASR();
   requestAnimationFrame(loop);
 }
-function stop() {
-  if (state.engine === "live" || state.liveWs) { stopLive("stopped"); return; }
+function stop(reason = "stopped") {
+  if (state.engine === "live" || state.liveWs) { stopLive(reason); return; }
   state.on = false;
+  state.pendingEnd = false;
   stopBrowserASR();
   stopPlayback();
   if (state.recorder && state.recorder.state !== "inactive") try { state.recorder.stop(); } catch {}
-  setPhase("idle", "stopped");
+  setPhase("idle", reason);
 }
 
 // ---- load options ----
@@ -964,6 +993,7 @@ const MSME_TOOLS = [
   "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
   "sort_products", "top_k_expensive", "remove_item", "checkout_item",
   "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
+  "end_call",
 ];
 const HINGLISH_LAYER =
   " Language & Reply Style: Understand Hindi, Hinglish, and English queries naturally and ALWAYS reply warmly in natural conversational Hinglish using Devanagari script for Hindi words while keeping English words and product/brand names in English—for example: \"नमस्ते! JD Sixer Pack की कीमत ₹6,000/mo है, और सालाना प्लान पर 20% की बचत होती है।\"";
@@ -980,7 +1010,7 @@ const PERSONA_PRESETS = {
     knowledge: "rag",
     top_k: 5,
     tools_enabled: true,
-    enabled_tools: ["create_support_ticket"],
+    enabled_tools: ["create_support_ticket", "end_call"],
     asr_language: "en",
     prompt: "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp signboard/visiting-card GST OCR), JD Verified and JD Trust badges, review moderation, and prepaid billing/refund queries. Ground every answer in retrieved Justdial knowledge, speak empathetically in 2–3 concise sentences, and never guess policy terms. Before calling create_support_ticket, make sure you have the merchant's real business name (ask briefly if not provided yet)—never invent placeholder names like 'Caller Business'.",
   },
@@ -988,7 +1018,7 @@ const PERSONA_PRESETS = {
     knowledge: "rag",
     top_k: 4,
     tools_enabled: true,
-    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead"],
+    enabled_tools: ["lookup_verified_quotes", "qualify_and_log_lead", "end_call"],
     asr_language: "en",
     prompt: "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local businesses and compare quotes. Always call lookup_verified_quotes for verified local listings, ratings, badges, response times, and INR quote ranges, and before calling qualify_and_log_lead when the user wants a callback or shares a requirement with city/budget, make sure you have their real name (ask briefly if not provided yet). Keep answers to 2–3 natural spoken sentences. If asked to place a live outbound call to a new business outside the verified demo index, explain clearly that live PSTN outbound calling is enabled in Phase 2.",
   },

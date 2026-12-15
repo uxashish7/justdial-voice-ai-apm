@@ -485,6 +485,99 @@ class VobizStreamTests(unittest.TestCase):
         self.assertEqual(cue_calls[0][1], "hi")
         self.assertGreaterEqual(len(ws.sent), 2)  # cue audio + reply audio
 
+    def test_gather_end_call_returns_hangup_xml_and_marks_ended(self) -> None:
+        import asyncio
+        headers = {"host": "justdial-voice-api-production.up.railway.app", "x-forwarded-proto": "https"}
+        token = "tok_gather_end"
+        vobiz_bridge._put_ctx(token, {"engine": "gather", "preset": "msme", "gemini_key": "g-test"})
+        mock_res = {
+            "text": "Dhanyawad! Namaste.",
+            "meta": {"tool_calls": [{"name": "end_call", "ms": 0.5}], "prompt_tokens": 100},
+            "latency": {"rag_ms": 5.0, "llm_total_ms": 100.0, "tool_ms": 0.5},
+        }
+        with patch.object(vobiz_bridge, "run_batch", return_value=mock_res) as m_batch, \
+             patch.object(vobiz_bridge.tts_service, "synthesize", side_effect=RuntimeError("use speak")), \
+             TestClient(app) as client:
+            async def fake_batch(req):
+                return mock_res
+            m_batch.side_effect = fake_batch
+            r1 = client.post(
+                f"/telephony/gather?call_token={token}",
+                data={"CallUUID": "CALL-GATHER-END", "Speech": "End this call"},
+                headers=headers,
+            )
+            self.assertEqual(r1.status_code, 200)
+            root1 = ET.fromstring(r1.text)
+            redir = root1.find("Redirect")
+            self.assertIsNotNone(redir)
+            poll_url = (redir.text or "").replace(
+                "https://justdial-voice-api-production.up.railway.app", ""
+            )
+            # Let background turn task finish
+            time.sleep(0.05)
+            r2 = client.post(poll_url, headers=headers)
+            self.assertEqual(r2.status_code, 200)
+            root2 = ET.fromstring(r2.text)
+            self.assertIsNotNone(root2.find("Speak"))
+            self.assertIsNotNone(root2.find("Hangup"))
+            self.assertIsNone(root2.find("Gather"))
+            log = client.get("/telephony/call_log?call_sid=CALL-GATHER-END").json()
+            self.assertTrue(log["ended"])
+
+    def test_cascaded_stream_end_call_waits_hangs_up_and_marks_ended(self) -> None:
+        import asyncio
+        from app.telephony import cascaded_stream
+
+        class _FakeWs:
+            def __init__(self) -> None:
+                self.sent: list[dict] = []
+
+            async def send_json(self, obj: dict) -> None:
+                self.sent.append(obj)
+
+        ws = _FakeWs()
+        meta_store: dict[str, dict] = {}
+        logs: list[dict] = []
+        hangups: list[str] = []
+
+        def put_meta(sid: str, m: dict) -> None:
+            meta_store[sid] = {**meta_store.get(sid, {}), **m}
+
+        async def fake_hangup() -> None:
+            hangups.append("CALL-CASC-END")
+            put_meta("CALL-CASC-END", {"ended": True})
+
+        sess = cascaded_stream.CascadedStreamSession(
+            vobiz_ws=ws,
+            stream_id="STR-END",
+            canon_sid="CALL-CASC-END",
+            session_id="tel-casc-end-1",
+            ctx={"preset": "msme", "asr_provider": "elevenlabs", "tts_provider": "elevenlabs"},
+            keys={"gemini": "g-key", "elevenlabs": "el-key"},
+            presets=vobiz_bridge._PHONE_PRESETS,
+            phone_rules=vobiz_bridge._PHONE_RULES,
+            append_log=lambda _sid, rec: logs.append(rec),
+            put_meta=put_meta,
+            est_cost_fn=lambda *_: 0.0,
+            hangup_fn=fake_hangup,
+        )
+
+        async def end_stream(req):
+            yield {"type": "delta", "text": "Goodbye, have a great day."}
+            yield {"type": "done", "latency": {"rag_ms": 5.0}, "meta": {"prompt_tokens": 120, "tool_calls": [{"name": "end_call", "ms": 0.4}]}}
+
+        async def _scenario() -> None:
+            with patch.object(cascaded_stream.asr_service, "transcribe", return_value={"text": "Please end this call", "asr_ms": 40.0}), \
+                 patch.object(cascaded_stream, "run_stream", side_effect=end_stream), \
+                 patch.object(cascaded_stream.tts_service, "synthesize", return_value={"audio": b"\x01\x02" * 600, "tts_ms": 15.0}):
+                await sess._run_turn(b"\x00\x00" * 4800, turn_gen=sess._turn_gen)
+
+        asyncio.run(_scenario())
+        self.assertTrue(sess._end_requested)
+        self.assertEqual(hangups, ["CALL-CASC-END"])
+        self.assertTrue(meta_store["CALL-CASC-END"]["ended"])
+        self.assertIn("end_call", logs[-1]["tools"])
+
 
 if __name__ == "__main__":
     unittest.main()

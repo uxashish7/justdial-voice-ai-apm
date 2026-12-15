@@ -53,6 +53,7 @@ MSME_TOOLS = [
     "add_to_cart", "cart_total", "annual_pricing", "savings_annual_vs_monthly",
     "sort_products", "top_k_expensive", "remove_item", "checkout_item",
     "clear_cart", "prepare_checkout", "checkout", "product_info", "qualify_and_log_lead",
+    "end_call",
 ]
 
 WRITE_OR_MATH_TOOLS = {
@@ -83,7 +84,7 @@ PRESETS = {
         ),
     },
     "support": {
-        "enabled_tools": ["create_support_ticket"],
+        "enabled_tools": ["create_support_ticket", "end_call"],
         "system_prompt": (
             "You are Justdial's 24/7 Phase 3 Voice Support Agent handling merchant onboarding, "
             "Instant KYC (PAN, passport, driving licence, voter ID, and WhatsApp "
@@ -95,7 +96,7 @@ PRESETS = {
         ),
     },
     "genie": {
-        "enabled_tools": ["lookup_verified_quotes", "qualify_and_log_lead"],
+        "enabled_tools": ["lookup_verified_quotes", "qualify_and_log_lead", "end_call"],
         "system_prompt": (
             "You are JD Genie, Justdial's AI voice concierge helping consumers discover verified local "
             "businesses and compare quotes. Always call lookup_verified_quotes for verified local "
@@ -111,7 +112,7 @@ PRESETS = {
     "hinglish": {
         "enabled_tools": [
             "lookup_verified_quotes", "qualify_and_log_lead",
-            "product_info", "savings_annual_vs_monthly",
+            "product_info", "savings_annual_vs_monthly", "end_call",
         ],
         "system_prompt": (
             "You are Justdial's warm Hinglish Tier II/III Voice Advisor. Understand Hindi and "

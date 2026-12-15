@@ -67,12 +67,9 @@ export function renderHome(catalog) {
       html: `<div class="container">
         <div class="hero-grid">
           <div>
-            <span class="pill pill-brand">${icon("sparkle")} 88888-88888 Voice Heritage · AI Hub</span>
-            <h1>Justdial Business &amp; <span class="grad-text">Voice AI Hub</span> — From Intent to Impact</h1>
-            <p class="lead">${escapeHtml(
-              c.mission ||
-                "To provide fast, free, reliable, and comprehensive information to our users about local businesses and enable discovery and transactions for all products and services."
-            )}</p>
+            <span class="pill pill-brand">${icon("mic")} 250+ Cities · 11,000+ Pin Codes · Multilingual Voice</span>
+            <h1>Local discovery and MSME growth, <span class="grad-text">built for voice.</span></h1>
+            <p class="lead">Help 189.4M quarterly visitors get verified local quotes by voice, while giving small businesses CRM tools, instant KYC, and 24/7 call answering.</p>
             <div class="hero-actions">
               <a href="products.html" class="btn btn-primary">Explore MSME &amp; AI plans ${icon("arrow")}</a>
               <a href="playground/playground.html" class="btn btn-ghost">Voice LLM Workbench</a>

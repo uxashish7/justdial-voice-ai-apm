@@ -149,6 +149,15 @@ class ToolContractsTests(unittest.TestCase):
         self.assertEqual(t1["ticket_id"], t2["ticket_id"])
         self.assertEqual(len(jd_ops_store.get_tickets(self.sid)), 1)
 
+    def test_end_call_ungated_on_tel_session(self) -> None:
+        tel_sid = f"tel-end-{id(self)}"
+        jd_ops_store.clear_ops(tel_sid)
+        self.assertFalse(jd_ops_store.is_phone_verified(tel_sid))
+        res = registry.dispatch("end_call", {"reason": "caller asked to disconnect"}, tel_sid)
+        self.assertEqual(res["status"], "ending")
+        self.assertTrue(res["end_session"])
+        self.assertEqual(res["reason"], "caller asked to disconnect")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,7 +104,7 @@ p { margin: 0 0 1rem; }
 .section-head .eyebrow::before { display: none; }
 
 .grad-text {
-  background: var(--grad-brand);
+  background: linear-gradient(120deg, #FF7A1A 0%, #E85D04 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -132,6 +132,7 @@ p { margin: 0 0 1rem; }
 }
 .btn svg { width: 1.05em; height: 1.05em; }
 .btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: .55; cursor: not-allowed; transform: none; box-shadow: none; }
 .btn-primary {
   background: var(--grad-brand); color: #fff;
   box-shadow: 0 10px 24px -10px rgba(232, 93, 4, 0.55);
@@ -537,7 +538,7 @@ p { margin: 0 0 1rem; }
   display: grid; place-items: center; box-shadow: 0 2px 6px -1px rgba(232,93,4,.55);
 }
 .cart-count[hidden] { display: none; }
-.cart-drawer { position: fixed; inset: 0; z-index: 90; visibility: hidden; }
+.cart-drawer { position: fixed; inset: 0; z-index: 10000; visibility: hidden; }
 .cart-drawer.open { visibility: visible; }
 .cart-scrim { position: absolute; inset: 0; background: rgba(10,16,32,.4); opacity: 0; transition: opacity .25s ease; }
 .cart-drawer.open .cart-scrim { opacity: 1; }

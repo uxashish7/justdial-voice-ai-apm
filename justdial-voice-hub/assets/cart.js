@@ -13,7 +13,7 @@ import { el, escapeHtml, icon, loadCatalog } from "./app.js";
 
 const KEY = "jd_cart";
 
-let drawer, badge, listEl, totalEl, statusEl;
+let drawer, badge, listEl, totalEl, statusEl, checkoutBtn;
 
 // ---- storage ----
 function load() {
@@ -87,13 +87,24 @@ export function mountCart() {
   listEl = drawer.querySelector(".cart-items");
   totalEl = drawer.querySelector(".cart-total strong");
   statusEl = drawer.querySelector(".cart-status");
+  checkoutBtn = drawer.querySelector(".cart-checkout");
   drawer.querySelector(".cart-scrim").addEventListener("click", closeCart);
   drawer.querySelector(".cart-x").addEventListener("click", closeCart);
-  drawer.querySelector(".cart-checkout").addEventListener("click", checkout);
+  checkoutBtn.addEventListener("click", checkout);
 
   // Let an external agent (the Ask Justdial Voice AI widget) drive this same cart:
   // it writes the localStorage key, then fires these to refresh the drawer.
   window.addEventListener("jd:cart-refresh", () => paint(load()));
+  window.addEventListener("jd:cart-checkout", (e) => {
+    const d = (e && e.detail) || {};
+    localStorage.removeItem(KEY);
+    showOrderConfirmation(
+      d.order_id || "JD-CONFIRMED",
+      Number(d.count || 1),
+      Number(d.monthly_total || 0)
+    );
+    openCart();
+  });
   window.addEventListener("storage", (e) => {
     if (e.key === KEY) paint(load());
   });
@@ -113,19 +124,20 @@ function closeCart() {
   document.body.style.overflow = "";
 }
 
+function showOrderConfirmation(orderId, count, total) {
+  if (!statusEl) return;
+  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed (Mock Demo)</strong><span>${count} package(s), ₹${Number(total || 0).toLocaleString("en-IN")}/mo. Order reference recorded, no card charged.</span></div></div>`;
+}
+
 function checkout() {
   const items = load();
-  if (!items.length) {
-    statusEl.innerHTML = `<div class="cart-empty">Your cart is empty.</div>`;
-    return;
-  }
+  if (!items.length) return;
   const orderId = "JD-" + Math.abs(hash(JSON.stringify(items) + items.length)).toString(36).toUpperCase().slice(0, 6);
   const total = cartTotal(items);
+  const count = items.length;
   localStorage.removeItem(KEY);
-  listEl.innerHTML = "";
-  statusEl.innerHTML = `<div class="cart-done">${icon("shield")}<div><strong>Order ${escapeHtml(orderId)} confirmed</strong><span>${items.length} package(s), ₹${Number(total).toLocaleString("en-IN")}/mo. Order reference recorded for your Justdial account.</span></div></div>`;
-  totalEl.textContent = "₹0";
-  setBadge(0);
+  showOrderConfirmation(orderId, count, total);
+  paint([]);
 }
 
 function paint(items) {
@@ -133,8 +145,16 @@ function paint(items) {
   totalEl.textContent = `₹${cartTotal(items).toLocaleString("en-IN")}`;
   setBadge(cartCount(items));
   if (!items.length) {
+    if (checkoutBtn) {
+      checkoutBtn.disabled = true;
+      checkoutBtn.textContent = "Add a package to order";
+    }
     listEl.innerHTML = `<div class="cart-empty">Your cart is empty. Add a package from any product or pricing page.</div>`;
     return;
+  }
+  if (checkoutBtn) {
+    checkoutBtn.disabled = false;
+    checkoutBtn.textContent = "Confirm plan order";
   }
   if (statusEl) statusEl.innerHTML = "";
   listEl.innerHTML = "";
