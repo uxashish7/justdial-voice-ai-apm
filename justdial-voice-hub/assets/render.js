@@ -84,9 +84,6 @@ export function renderHome(catalog) {
               <div class="hero-panel-bar"><i></i><i></i><i></i><span>justdial.com · 88888-88888</span></div>
               <div class="app-grid">${tiles}</div>
             </div>
-            <div class="hero-float float-a"><span class="ic tone-2">${icon(
-              "mic"
-            )}</span><div>88888-88888<small>Voice Heritage + AI</small></div></div>
             <div class="hero-float float-b"><span class="ic tone-0">${icon(
               "building"
             )}</span><div>${escapeHtml(listings)}<small>${escapeHtml(visitors)} quarterly visitors</small></div></div>

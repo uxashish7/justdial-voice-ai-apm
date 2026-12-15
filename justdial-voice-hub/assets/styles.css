@@ -210,7 +210,7 @@ p { margin: 0 0 1rem; }
 .hero-stats .lbl { font-size: .82rem; color: var(--muted); }
 
 /* Floating app-suite visual */
-.hero-visual { position: relative; display: flex; flex-direction: column; justify-content: center; padding: 34px 0 42px; }
+.hero-visual { position: relative; display: flex; flex-direction: column; justify-content: center; padding: 8px 0 42px; }
 .hero-panel {
   position: relative;
   background: rgba(255,255,255,.78);
